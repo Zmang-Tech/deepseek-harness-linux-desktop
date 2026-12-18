@@ -64,10 +64,14 @@ jobs:
           ensure_node
 
       - name: Build lightweight package
-        run: ./build_light.sh | tee light-build.log
+        run: |
+          set -o pipefail
+          ./build_light.sh | tee light-build.log
 
       - name: Build desktop package
-        run: ./build_desktop.sh | tee desktop-build.log
+        run: |
+          set -o pipefail
+          ./build_desktop.sh | tee desktop-build.log
 
       - name: Assemble release archive
         run: ./build.sh archive
