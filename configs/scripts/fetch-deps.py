@@ -74,6 +74,22 @@ def ensure_package(deps: Path, name: str) -> bool:
         print(f"unexpected apt output for {name}: {probe.stdout.strip()[:200]}", flush=True)
         return False
     url, filename, size = match.group(1), match.group(2), int(match.group(3))
+    if not url.startswith(("http://", "https://")):
+        # GitHub-hosted Ubuntu runners use an apt `mirror+file:` source, which
+        # libcurl cannot fetch directly.  apt-get understands it, so let apt
+        # download those packages itself.
+        print(f"fetching {name} via apt-get download ({url.split(':', 1)[0]})", flush=True)
+        for attempt in range(1, 4):
+            try:
+                result = subprocess.run(["apt-get", "download", name], cwd=str(deps), capture_output=True, text=True, timeout=240)
+            except subprocess.TimeoutExpired:
+                print("  apt-get download timed out", flush=True)
+                continue
+            if result.returncode == 0 and any(deps.glob(f"{name}_*.deb")):
+                return True
+            print(f"  apt-get download failed: {(result.stderr or result.stdout).strip()[:200]}", flush=True)
+            time.sleep(1)
+        return False
     print(f"fetching {name} -> {filename}", flush=True)
     return curl(url, deps / filename, expected_size=size)
 

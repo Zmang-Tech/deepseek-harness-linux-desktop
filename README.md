@@ -56,8 +56,13 @@ common build tools (`gcc`, `make`, `python3`, `pkg-config`) for native modules.
 # 3. Create the release archive
 ./build.sh archive
 
-# Or run the whole pipeline, then the smoke tests
+# 4. Install the locally built packages and run the smoke tests
+sudo ./build.sh install
+./build.sh test
+
+# Or build the two packages, archive and then install/test:
 ./build.sh all
+sudo ./build.sh install
 ./build.sh test
 ```
 
