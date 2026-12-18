@@ -10,15 +10,12 @@ packages and an offline release bundle.
 ## Demo
 
 <p align="center">
-  <video controls muted playsinline width="100%">
-    <source src="assets/video.webm" type="video/webm">
-    Your browser does not support embedded video. <a href="assets/video.webm">Open the demo video (WebM, ~70 seconds)</a>.
-  </video>
+  <video controls muted playsinline width="100%" src="https://github.com/user-attachments/assets/fa026944-8dbf-428c-9966-6377c3a64a0c"></video>
 </p>
 
 *Desktop walkthrough (~70 seconds): sign-in, plugin installation, and an agent generating a PPT.*
 
-[▶ Watch/download the demo video (WebM, ~70 seconds)](assets/video.webm)
+[▶ Watch/download the demo video (WebM, ~70 seconds)](https://github.com/user-attachments/assets/fa026944-8dbf-428c-9966-6377c3a64a0c) · [local copy](assets/video.webm)
 
 ![DeepSeek Harness desktop client generating a one-page DeepSeek Harness overview PPT](assets/image.png)
 

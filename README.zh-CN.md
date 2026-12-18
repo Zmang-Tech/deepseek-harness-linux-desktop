@@ -9,15 +9,12 @@
 ## 演示
 
 <p align="center">
-  <video controls muted playsinline width="100%">
-    <source src="assets/video.webm" type="video/webm">
-    你的浏览器不支持内嵌视频，请<a href="assets/video.webm">打开演示视频（WebM，约 70 秒）</a>。
-  </video>
+  <video controls muted playsinline width="100%" src="https://github.com/user-attachments/assets/fa026944-8dbf-428c-9966-6377c3a64a0c"></video>
 </p>
 
 *桌面端实录（约 70 秒）：登录、安装插件，以及 Agent 生成 PPT 的过程。*
 
-[▶ 观看/下载演示视频（WebM，约 70 秒）](assets/video.webm)
+[▶ 观看/下载演示视频（WebM，约 70 秒）](https://github.com/user-attachments/assets/fa026944-8dbf-428c-9966-6377c3a64a0c) · [本地文件](assets/video.webm)
 
 ![DeepSeek Harness 桌面端生成一页 DeepSeek Harness 概览 PPT 的截图](assets/image.png)
 
