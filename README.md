@@ -1,9 +1,28 @@
 # deepseek-harness-linux-desktop
 
+**English** | [简体中文](README.zh-CN.md)
+
 Ubuntu 24.04 amd64 packaging for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 The upstream source is tracked as the `origin/deepseek-harness` submodule (version
 `0.3.0-rc.4`); this repository builds it from source into two installable `.deb`
 packages and an offline release bundle.
+
+## Demo
+
+<p align="center">
+  <video controls muted playsinline width="100%">
+    <source src="assets/video.webm" type="video/webm">
+    Your browser does not support embedded video. <a href="assets/video.webm">Open the demo video (WebM, ~70 seconds)</a>.
+  </video>
+</p>
+
+*Desktop walkthrough (~70 seconds): sign-in, plugin installation, and an agent generating a PPT.*
+
+[▶ Watch/download the demo video (WebM, ~70 seconds)](assets/video.webm)
+
+![DeepSeek Harness desktop client generating a one-page DeepSeek Harness overview PPT](assets/image.png)
+
+*Screenshot of the desktop client: DeepSeek Harness turns the installed docs into a one-page overview PPT.*
 
 ## Deliverables
 
@@ -20,6 +39,7 @@ commit `9e7a095561`).
 ## Layout
 
 ```text
+assets/                  demo screenshot and screen recording used in the READMEs
 build.sh                 base build library + CLI entry point
 build_desktop.sh         sources build.sh, builds the desktop .deb
 build_light.sh           sources build.sh, builds the light .deb
@@ -110,7 +130,7 @@ The desktop package installs `/opt/deepseek-harness-desktop`, the launcher
 required by the Electron binary and its bundled libraries (computed with
 `dpkg-shlibdeps`, plus `xdg-utils`, `libnotify4`, `libsecret-1-0`, `libxss1`,
 `libxtst6`, `libuuid1`). `configs/deps/packages.txt` is the complete transitive
-closure (212 Ubuntu packages) including the dependencies of the Node.js 24
+closure (217 Ubuntu packages) including the dependencies of the Node.js 24
 `.deb` (`python3`, `ca-certificates`, ...). `deps/nodejs_24.24.0-1nodesource1_amd64.deb`
 is the official NodeSource Node.js 24 package whereas `nodejs/node-v24.24.0-linux-x64.tar.xz`
 is the official upstream tarball used to run the build and packaged into the
