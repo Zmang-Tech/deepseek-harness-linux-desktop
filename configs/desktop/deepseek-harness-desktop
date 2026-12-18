@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/deepseek-harness-desktop/deepseek-harness "$@"

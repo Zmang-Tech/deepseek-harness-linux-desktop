@@ -1,0 +1,11 @@
+# Build outputs and session metadata
+.build/
+dist/
+.dsh/
+__pycache__/
+*.tmp
+
+# Downloaded build inputs: run `./build.sh deps` (and ensure_node/download)
+# to repopulate; the release zip includes the verified files.
+nodejs/*.tar.xz
+deps/*.deb

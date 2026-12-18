@@ -1,0 +1,132 @@
+name: Build Linux .deb packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['deepseek-harness-linux-*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create/refresh the GitHub Release for the built version'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-linux-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Run on GitHub-hosted runners; direct GitHub downloads are available there.
+  ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  build:
+    name: Build, test and archive (Ubuntu 24.04 amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout (with origin/deepseek-harness submodule)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 python3-venv curl ca-certificates xz-utils \
+            zip unzip dpkg-dev xvfb dbus-x11 pkg-config
+
+      - name: Cache pnpm store and runtime downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/pnpm/store
+            origin/deepseek-harness/apps/desktop/.desktop-build/downloads
+            nodejs/*.tar.xz
+            deps/*.deb
+          key: dsh-linux-deps-${{ runner.os }}-${{ hashFiles('configs/deps/packages.txt', 'origin/deepseek-harness/pnpm-lock.yaml', 'origin/deepseek-harness/scripts/primary-runtime/lock.json') }}
+          restore-keys: |
+            dsh-linux-deps-${{ runner.os }}-
+
+      - name: Fetch Node.js tarball and runtime dependency .debs
+        run: |
+          ./build.sh deps
+          # Populate nodejs/ (verify + extract to .build/toolchain) without building.
+          source ./build.sh
+          ensure_node
+
+      - name: Build lightweight package
+        run: ./build_light.sh | tee light-build.log
+
+      - name: Build desktop package
+        run: ./build_desktop.sh | tee desktop-build.log
+
+      - name: Assemble release archive
+        run: ./build.sh archive
+
+      - name: Install packages from the local offline bundle
+        run: sudo ./build.sh install
+
+      - name: Smoke-test installed packages
+        run: ./build.sh test
+
+      - name: Collect package metadata
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("origin/deepseek-harness/package.json"))["version"])')"
+          {
+            echo "## DeepSeek Harness Linux ${version}"
+            echo
+            echo '```text'
+            ls -lh dist/
+            echo
+            dpkg-deb -f "dist/deepseek-harness-desktop_${version}_amd64.deb" Package Version Architecture Depends
+            echo
+            dpkg-deb -f "dist/deepseek-harness-light_${version}_amd64.deb" Package Version Architecture Depends
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload installers and release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-harness-linux-${{ github.run_number }}
+          path: |
+            dist/deepseek-harness-*.deb
+            dist/deepseek-harness-linux-*.zip
+            light-build.log
+            desktop-build.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: >-
+          startsWith(github.ref, 'refs/tags/deepseek-harness-linux-') ||
+          (github.event_name == 'workflow_dispatch' && inputs.create_release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("origin/deepseek-harness/package.json"))["version"])')"
+          tag="deepseek-harness-linux-${version}"
+          archive="dist/${tag}.zip"
+          [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$archive" --clobber
+          else
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+              gh release create "$tag" "$archive" \
+                --title "DeepSeek Harness Linux ${version}" \
+                --notes "Offline Ubuntu 24.04 amd64 bundle for DeepSeek Harness ${version}: desktop .deb, lightweight CLI .deb, Node.js and all runtime dependency .deb packages."
+            else
+              gh release create "$tag" "$archive" \
+                --target "$GITHUB_SHA" \
+                --title "DeepSeek Harness Linux ${version}" \
+                --notes "Offline Ubuntu 24.04 amd64 bundle for DeepSeek Harness ${version}: desktop .deb, lightweight CLI .deb, Node.js and all runtime dependency .deb packages."
+            fi
+          fi

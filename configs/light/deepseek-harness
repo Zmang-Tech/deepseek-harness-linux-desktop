@@ -1,0 +1,68 @@
+#!/bin/sh
+# DeepSeek Harness lightweight CLI launcher.
+# Usage: deepseek-harness web [dsh web options]
+#        deepseek-harness tui
+#        deepseek-harness headless [dsh headless options] <task>
+set -eu
+
+APP_DIR="${DSH_APP_DIR:-/opt/deepseek-harness}"
+DSH_JS="$APP_DIR/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
+NODE_BIN="${DSH_NODE_BIN:-/usr/bin/node}"
+
+if [ ! -f "$DSH_JS" ]; then
+  echo "deepseek-harness: runtime not found at $DSH_JS" >&2
+  exit 1
+fi
+
+if [ ! -x "$NODE_BIN" ]; then
+  echo "deepseek-harness: nodejs was not found at $NODE_BIN; install the nodejs package from the release bundle" >&2
+  exit 1
+fi
+
+usage() {
+  cat <<'EOF'
+DeepSeek Harness for Linux (lightweight CLI package)
+
+Usage:
+  deepseek-harness web [options]        Start the Web UI (default: http://127.0.0.1:3080)
+  deepseek-harness tui [options]        Start the interactive terminal UI (line mode)
+  deepseek-harness headless [options] <task>
+                                        Run one task and print the answer
+  deepseek-harness plugin --profile <name> <pnpm args>
+                                        Manage plugins for a profile (raw dsh CLI)
+  deepseek-harness --version            Print the DeepSeek Harness version
+  deepseek-harness --help               Show this help
+
+Common Web UI options:
+  deepseek-harness web --no-open --port 3080
+  deepseek-harness web --host 127.0.0.1 --port 0
+
+The full upstream dsh CLI is also installed as `dsh` (for example:
+`dsh web --no-open --port 3080`, `dsh --version`).
+EOF
+}
+
+command="${1:-}"
+case "$command" in
+  ""|-h|--help|help)
+    usage
+    exit 0
+    ;;
+  --version|-V)
+    exec "$NODE_BIN" "$DSH_JS" --version
+    ;;
+  web)
+    shift
+    exec "$NODE_BIN" "$DSH_JS" web "$@"
+    ;;
+  tui)
+    shift
+    exec "$NODE_BIN" "$APP_DIR/lib/dsh-tui.mjs" "$@"
+    ;;
+  headless|acp|sdk|sdk-minimal|sdk-preset|cua-mcp|plugin|--profile|--dump-config|--dump-default-config|--dump-config-schema)
+    exec "$NODE_BIN" "$DSH_JS" "$@"
+    ;;
+  *)
+    exec "$NODE_BIN" "$DSH_JS" "$@"
+    ;;
+esac

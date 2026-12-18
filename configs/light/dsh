@@ -1,0 +1,17 @@
+#!/bin/sh
+# Raw upstream DeepSeek Harness CLI installed by the lightweight package.
+set -eu
+
+APP_DIR="${DSH_APP_DIR:-/opt/deepseek-harness}"
+DSH_JS="$APP_DIR/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
+NODE_BIN="${DSH_NODE_BIN:-/usr/bin/node}"
+
+if [ ! -f "$DSH_JS" ]; then
+  echo "dsh: runtime not found at $DSH_JS" >&2
+  exit 1
+fi
+if [ ! -x "$NODE_BIN" ]; then
+  echo "dsh: nodejs was not found at $NODE_BIN; install the nodejs package from the release bundle" >&2
+  exit 1
+fi
+exec "$NODE_BIN" "$DSH_JS" "$@"
