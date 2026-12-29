@@ -2,7 +2,7 @@
 /**
  * Interactive terminal front-end for DeepSeek Harness.
  *
- * Upstream 0.3.0-rc.4 does not ship a full-screen TUI profile, so this small
+ * Upstream 0.4.0-rc.1 does not ship a full-screen TUI profile, so this small
  * line-oriented TUI runs every turn through the supported `dsh headless --json`
  * runner and keeps one persisted Session between turns. It needs the same
  * credentials as `dsh headless` (DEEPSEEK_API_KEY in the environment or .env).
@@ -34,7 +34,7 @@ Environment:
   DEEPSEEK_API_KEY      model API key (or configure it in the workspace .env)
   DSH_HOME              Harness state directory (default: ~/.dsh)
 
-Note: upstream 0.3.0-rc.4 ships no full-screen TUI profile. This command is a
+Note: upstream 0.4.0-rc.1 ships no full-screen TUI profile. This command is a
 line-oriented terminal interface built on the supported headless runner.
 `
 

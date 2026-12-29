@@ -1,13 +1,13 @@
 # DeepSeek Harness for Linux
 
 Offline Ubuntu 24.04 amd64 bundle assembled from the `origin/deepseek-harness`
-source submodule (version `0.3.0-rc.4`).
+source submodule (version `0.4.0-rc.1`).
 
 ## Contents
 
-- `deepseek-harness-desktop_0.3.0-rc.4_amd64.deb` — Electron desktop client
+- `deepseek-harness-desktop_0.4.0-rc.1_amd64.deb` — Electron desktop client
   (`DeepSeek Harness` application menu entry and `deepseek-harness-desktop` launcher).
-- `deepseek-harness-light_0.3.0-rc.4_amd64.deb` — command-line-only runtime
+- `deepseek-harness-light_0.4.0-rc.1_amd64.deb` — command-line-only runtime
   (`deepseek-harness` / `dsh`), starts the Web UI or a line-oriented terminal UI.
 - `nodejs_24.24.0-1nodesource1_amd64.deb` — Node.js 24 runtime required by the light package.
 - `nodejs/node-v24.24.0-linux-x64.tar.xz` — upstream Node.js distribution used to build and
@@ -20,8 +20,8 @@ source submodule (version `0.3.0-rc.4`).
 ## Install (offline)
 
 ```sh
-unzip deepseek-harness-linux-0.3.0-rc.4.zip
-cd deepseek-harness-linux-0.3.0-rc.4
+unzip deepseek-harness-linux-0.4.0-rc.1.zip
+cd deepseek-harness-linux-0.4.0-rc.1
 sudo ./install.sh              # both packages
 sudo ./install.sh light        # only the command-line package (plus Node.js)
 sudo ./install.sh desktop      # only the desktop package
@@ -47,7 +47,7 @@ browser. `deepseek-harness web` uses the upstream Web profile and needs a model
 API key configured in the UI or through `DEEPSEEK_API_KEY` in the environment
 or workspace `.env`.
 
-The light package uses upstream 0.3.0-rc.4, which does not ship a full-screen
+The light package uses upstream 0.4.0-rc.1, which does not ship a full-screen
 `tui` profile. `deepseek-harness tui` therefore provides an interactive
 line-oriented terminal UI on top of the supported `dsh headless --json` runner
 and keeps one Session across turns. Use `/help`, `/new`, `/session`, `/exit`

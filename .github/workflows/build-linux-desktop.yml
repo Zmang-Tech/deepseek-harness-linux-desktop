@@ -24,6 +24,9 @@ env:
   # Run on GitHub-hosted runners; direct GitHub downloads are available there.
   ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
   DSH_TELEMETRY_DISABLED: '1'
+  # Upstream defaults to TypeScript 7 under CI=true; serialize build gates to
+  # keep its cold-build peak memory comfortable on the 16 GiB hosted runner.
+  DSH_GATE_CONCURRENCY: '1'
 
 jobs:
   build:
@@ -120,17 +123,34 @@ jobs:
           tag="deepseek-harness-linux-${version}"
           archive="dist/${tag}.zip"
           [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
+          notes="$(cat <<EOF
+          Offline Ubuntu 24.04 amd64 bundle for DeepSeek Harness ${version}.
+
+          Contents of \`${tag}.zip\`:
+          - \`deepseek-harness-desktop_${version}_amd64.deb\` — Electron desktop client
+          - \`deepseek-harness-light_${version}_amd64.deb\` — CLI-only Web UI / terminal UI package
+          - \`nodejs_24.24.0-1nodesource1_amd64.deb\` + \`nodejs/node-v24.24.0-linux-x64.tar.xz\`
+          - \`deps/*.deb\` — complete Ubuntu runtime dependency closure (217 packages)
+          - \`install.sh\`, \`README.md\`, \`SHA256SUMS\`
+
+          Install offline: \`unzip ${tag}.zip && cd ${tag} && sudo ./install.sh\`
+
+          Upstream release: https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v${version}
+          EOF
+          )"
+          prerelease=()
+          case "$version" in *-*) prerelease+=(--prerelease) ;; esac
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$archive" --clobber
           else
             if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
-              gh release create "$tag" "$archive" \
+              gh release create "$tag" "$archive" "${prerelease[@]}" \
                 --title "DeepSeek Harness Linux ${version}" \
-                --notes "Offline Ubuntu 24.04 amd64 bundle for DeepSeek Harness ${version}: desktop .deb, lightweight CLI .deb, Node.js and all runtime dependency .deb packages."
+                --notes "$notes"
             else
-              gh release create "$tag" "$archive" \
+              gh release create "$tag" "$archive" "${prerelease[@]}" \
                 --target "$GITHUB_SHA" \
                 --title "DeepSeek Harness Linux ${version}" \
-                --notes "Offline Ubuntu 24.04 amd64 bundle for DeepSeek Harness ${version}: desktop .deb, lightweight CLI .deb, Node.js and all runtime dependency .deb packages."
+                --notes "$notes"
             fi
           fi

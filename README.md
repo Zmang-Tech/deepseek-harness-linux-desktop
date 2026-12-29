@@ -4,7 +4,7 @@
 
 Ubuntu 24.04 amd64 packaging for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 The upstream source is tracked as the `origin/deepseek-harness` submodule (version
-`0.3.0-rc.4`); this repository builds it from source into two installable `.deb`
+`0.4.0-rc.1`); this repository builds it from source into two installable `.deb`
 packages and an offline release bundle.
 
 ## Demo
@@ -30,8 +30,8 @@ packages and an offline release bundle.
 | `dist/deepseek-harness-linux-<version>.zip` | Archive bundle with both `.deb`s, Node.js `.deb` + tarball and the complete `deps/*.deb` closure |
 
 `<version>` is read from `origin/deepseek-harness/package.json` (currently
-`0.3.0-rc.4`, which is also the version recorded in `.gitmodules`' upstream
-commit `9e7a095561`).
+`0.4.0-rc.1`, which is also the version of the upstream commit `a27af8b272`
+pinned by the `origin/deepseek-harness` submodule).
 
 ## Layout
 
@@ -110,7 +110,7 @@ deepseek-harness headless "task"             # one-shot task
 dsh --help                                   # raw upstream CLI
 ```
 
-Upstream 0.3.0-rc.4 has no built-in full-screen `tui` profile, so
+Upstream 0.4.0-rc.1 has no built-in full-screen `tui` profile, so
 `deepseek-harness tui` is a line-oriented interactive terminal front-end over
 the supported `dsh headless --json` runner and keeps a persisted Session
 between turns. The Web UI profile and headless mode are upstream features.
@@ -147,6 +147,6 @@ a `deepseek-harness-linux-<version>` tag (or workflow dispatch with
 To publish manually:
 
 ```bash
-git tag deepseek-harness-linux-0.3.0-rc.4
-git push origin deepseek-harness-linux-0.3.0-rc.4
+git tag deepseek-harness-linux-0.4.0-rc.1
+git push origin deepseek-harness-linux-0.4.0-rc.1
 ```

@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文**
 
 本项目将 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 打包为 Ubuntu 24.04 amd64 可安装包。
-上游源码通过 `origin/deepseek-harness` 子模块跟踪（版本 `0.3.0-rc.4`）；本仓库从源码构建两个可安装的 `.deb`
+上游源码通过 `origin/deepseek-harness` 子模块跟踪（版本 `0.4.0-rc.1`）；本仓库从源码构建两个可安装的 `.deb`
 包，以及一个离线发布归档包。
 
 ## 演示
@@ -28,8 +28,8 @@
 | `dist/deepseek-harness-light_<version>_amd64.deb` | 纯命令行运行时（`deepseek-harness` / `dsh`）：Web UI 或交互式终端 UI |
 | `dist/deepseek-harness-linux-<version>.zip` | 归档包，包含两个 `.deb`、Node.js `.deb` 与压缩包，以及完整的 `deps/*.deb` 依赖闭包 |
 
-`<version>` 读取自 `origin/deepseek-harness/package.json`（当前为 `0.3.0-rc.4`，也是 `.gitmodules`
-中记录的上游 commit `9e7a095561` 对应的版本）。
+`<version>` 读取自 `origin/deepseek-harness/package.json`（当前为 `0.4.0-rc.1`，也是
+`origin/deepseek-harness` 子模块锁定的上游 commit `a27af8b272` 对应的版本）。
 
 ## 目录结构
 
@@ -105,7 +105,7 @@ deepseek-harness headless "task"             # 一次性任务
 dsh --help                                   # 原始上游 CLI
 ```
 
-上游 0.3.0-rc.4 没有内置的全屏 `tui` profile，因此 `deepseek-harness tui` 是基于上游受支持的
+上游 0.4.0-rc.1 没有内置的全屏 `tui` profile，因此 `deepseek-harness tui` 是基于上游受支持的
 `dsh headless --json` runner 的行模式交互式终端前端，并在多轮之间保留持久化 Session。
 Web UI profile 与 headless 模式为上游原生功能。
 
@@ -134,6 +134,6 @@ tag 以及 `workflow_dispatch` 时运行。它会安装构建前置依赖、运�
 手动发布：
 
 ```bash
-git tag deepseek-harness-linux-0.3.0-rc.4
-git push origin deepseek-harness-linux-0.3.0-rc.4
+git tag deepseek-harness-linux-0.4.0-rc.1
+git push origin deepseek-harness-linux-0.4.0-rc.1
 ```
