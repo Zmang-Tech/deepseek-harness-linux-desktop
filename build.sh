@@ -294,12 +294,21 @@ build_archive() {
   cp "$DEPS_DIR/$NODEJS_DEB_NAME" "$stage/"
   local f
   for f in "$DEPS_DIR"/*.deb; do
-    [ "$(basename "$f")" = "$NODEJS_DEB_NAME" ] && continue
+    # The current Node.js .deb is copied explicitly above; skip any cached
+    # nodejs_*.deb (including stale versions) so the archive stays consistent.
+    case "$(basename "$f")" in nodejs_*.deb) continue ;; esac
     cp "$f" "$stage/deps/"
   done
   cp "$NODE_TARBALL" "$stage/nodejs/"
   install -m 0755 "$CONFIGS_DIR/archive/install.sh" "$stage/install.sh"
-  install -m 0644 "$CONFIGS_DIR/archive/README.md" "$stage/README.md"
+  # The archive README carries the version and Node.js artifact names that the
+  # release actually ships; render them instead of hardcoding a version.
+  sed -e "s|@VERSION@|$version|g" \
+      -e "s|@NODEJS_DEB_NAME@|$NODEJS_DEB_NAME|g" \
+      -e "s|@NODE_TARBALL_NAME@|${NODE_DIST}.tar.xz|g" \
+      "$CONFIGS_DIR/archive/README.md" > "$stage/README.md"
+  chmod 0644 "$stage/README.md"
+  grep -q '@[A-Z][A-Z_]*@' "$stage/README.md" && die "archive README has unrendered placeholders"
   local commit="unknown"
   commit="$(git -c safe.directory="$UPSTREAM" -C "$UPSTREAM" rev-parse HEAD 2>/dev/null || true)"
   [ -n "$commit" ] || commit="unknown"
@@ -308,6 +317,7 @@ version=$version
 upstream_commit=$commit
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 nodejs_version=${NODE_VERSION}
+nodejs_deb=${NODEJS_DEB_NAME}
 target=ubuntu-24.04-amd64
 EOF
   log "Generating SHA256SUMS and release zip ..."

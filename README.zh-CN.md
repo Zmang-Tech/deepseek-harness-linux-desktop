@@ -3,8 +3,9 @@
 [English](README.md) | **简体中文**
 
 本项目将 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 打包为 Ubuntu 24.04 amd64 可安装包。
-上游源码通过 `origin/deepseek-harness` 子模块跟踪（版本 `0.4.0-rc.1`）；本仓库从源码构建两个可安装的 `.deb`
-包，以及一个离线发布归档包。
+上游源码通过 `origin/deepseek-harness` 子模块跟踪；CI 每次构建都会将其同步到上游最新源码
+（tag 推送或显式 ref 则构建选定的 commit），因此向本仓库推送代码即可构建最新上游版本，无需手动更新
+子模块。本仓库从源码构建两个可安装的 `.deb` 包，以及一个离线发布归档包。
 
 ## 演示
 
@@ -28,8 +29,9 @@
 | `dist/deepseek-harness-light_<version>_amd64.deb` | 纯命令行运行时（`deepseek-harness` / `dsh`）：Web UI 或交互式终端 UI |
 | `dist/deepseek-harness-linux-<version>.zip` | 归档包，包含两个 `.deb`、Node.js `.deb` 与压缩包，以及完整的 `deps/*.deb` 依赖闭包 |
 
-`<version>` 读取自 `origin/deepseek-harness/package.json`（当前为 `0.4.0-rc.1`，也是
-`origin/deepseek-harness` 子模块锁定的上游 commit `a27af8b272` 对应的版本）。
+`<version>` 读取自 `origin/deepseek-harness/package.json`，仓库中没有硬编码版本号。CI 会解析上游最新的
+源码（默认跟随上游默认分支 `master`；手动运行可选 `latest-tag` 或指定 ref）、更新子模块（分支推送时会把
+指针更新提交回 `main`）、构建该版本，并在该版本尚未发布时创建 `deepseek-harness-linux-<version>`。
 
 ## 目录结构
 
@@ -40,13 +42,13 @@ build_desktop.sh         引用 build.sh，构建桌面端 .deb
 build_light.sh           引用 build.sh，构建轻量级 .deb
 configs/light/           轻量端包装脚本、行模式终端 UI、运行时组装脚本
 configs/desktop/         桌面入口、启动器和图标
-configs/archive/         随发布 zip 分发的离线 install.sh + README
+configs/archive/         随发布 zip 分发的离线 install.sh + README 模板（构建时渲染版本号）
 configs/deps/            apt 依赖包清单与清单文件
-configs/scripts/         primary-runtime 预取与 apt 依赖下载脚本
+configs/scripts/         上游同步、primary-runtime 预取与 apt 依赖下载脚本
 nodejs/                  Node.js 24.24.0 linux-x64 压缩包（构建运行时）
 deps/                    Node.js .deb + Ubuntu 24.04 运行时依赖 .debs
 origin/deepseek-harness/ 上游源码子模块（就地构建）
-.github/workflows/       CI：构建、测试、归档并发布 tag 对应的发布包
+.github/workflows/       CI：同步上游、构建、测试、归档并发布
 ```
 
 `nodejs/` 和 `deps/` 由构建过程填充（或执行 `./build.sh deps`）；下载的二进制文件被 git 忽略，
@@ -105,9 +107,9 @@ deepseek-harness headless "task"             # 一次性任务
 dsh --help                                   # 原始上游 CLI
 ```
 
-上游 0.4.0-rc.1 没有内置的全屏 `tui` profile，因此 `deepseek-harness tui` 是基于上游受支持的
-`dsh headless --json` runner 的行模式交互式终端前端，并在多轮之间保留持久化 Session。
-Web UI profile 与 headless 模式为上游原生功能。
+`deepseek-harness tui` 是基于上游受支持的 `dsh headless --json` runner 的行模式交互式终端前端，
+并在多轮之间保留持久化 Session；轻量端启动器始终将 `tui` 交给该包装命令。Web UI profile 与
+headless 模式为上游原生功能。
 
 桌面端包会安装 `/opt/deepseek-harness-desktop`、启动器 `/usr/bin/deepseek-harness-desktop`，以及
 `/usr/share/applications/deepseek-harness.desktop`（图标名 `deepseek-harness`）。
@@ -126,14 +128,38 @@ Web UI profile 与 headless 模式为上游原生功能。
 ## CI 与发布
 
 `.github/workflows/build-linux-desktop.yml` 在向 `main` 推送/PR、推送 `deepseek-harness-linux-*`
-tag 以及 `workflow_dispatch` 时运行。它会安装构建前置依赖、运行 `./build.sh deps`、构建轻量包和
-桌面端包、生成归档包、运行冒烟测试、上传归档包，并在 `deepseek-harness-linux-<version>` tag
-（或 `workflow_dispatch` 且 `create_release: true`）时发布包含
-`deepseek-harness-linux-<version>.zip` 的 GitHub Release。
+tag 以及 `workflow_dispatch` 时运行。
 
-手动发布：
+- 每次非 tag 构建都会把 `origin/deepseek-harness` 同步到上游最新源码（默认分支 `master`；`latest-tag`
+  则按语义版本取最高的 `dsh-v*` tag，包含 `-rc`/`-alpha` 预发布版本），并从同步后的 `package.json`
+  读取版本号与发布 tag。由于默认跟随默认分支，tag 之后合入上游的修复也会被构建；若 `package.json`
+  版本仍与已发布版本相同，则不会改动现有 Release。若 `package.json` 在上下游打 tag 前已更新为新版本，
+  发布说明会链接到具体 commit 而不是上游 Release。
+- 向 `main` 推送（以及在 `main` 上以默认 `upstream_ref: latest` 或 `latest-tag` 手动运行）时，CI 会先
+  快进到 `origin/main`，再以 `github-actions[bot]` 身份把子模块指针更新提交并推回 `main`。使用
+  `GITHUB_TOKEN` 的推送不会触发新的工作流运行；仓库始终记录实际构建的上游 commit。自动 `latest`
+  跟踪会拒绝向旧版本或同版本非后继 commit 的更新；`latest-tag` 等显式 ref 仍可按需重新锁定版本。
+- 随后 CI 安装构建前置依赖与依赖包、构建轻量包和桌面端包、生成归档包、离线安装并运行冒烟测试，
+  最后上传工作流产物。
+- 冒烟测试通过后，向 `main` 的推送会在新版本尚无 Linux Release 时自动在构建 commit 上创建轻量 tag
+  `deepseek-harness-linux-<version>`，并发布包含 `deepseek-harness-linux-<version>.zip` 的
+  GitHub Release（对 `-rc`/`-alpha` 版本标记为预发布）。若该版本的 Release 已存在，则仍会构建和测试
+  最新版本，但不会重复发布。
+- 推送新的 `deepseek-harness-linux-<version>` tag 时，会构建该 tag 指向的 commit，校验 tag 与子模块
+  `package.json` 版本一致，并发布/刷新该 Release 的归档资产；Release 资产只会对应其 tag 指向的 commit。
+  重复推送未变化的 tag 不会触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
+- `workflow_dispatch` 支持 `upstream_ref`（`latest` 表示默认分支，`latest-tag` 表示最新 `dsh-v*`
+  发布 tag，`pinned` 表示当前子模块 commit，也可指定具体 tag/分支/commit）与 `create_release`。
+  指定具体上游 ref 的手动运行只会构建该 ref，不会更新 `main`；`create_release` 仅支持在 `main` 上配合
+  `upstream_ref` 为 `latest`、`latest-tag` 或 `pinned` 使用，也支持在 `deepseek-harness-linux-*`
+  tag 上运行（此时始终构建该 tag 锁定的 commit）。刷新已有 Release 只能从其 tag commit 构建，即推送该 tag
+  对应的新 tag 或在 tag 上运行 `workflow_dispatch`。
+
+新上游版本不再需要手动打 tag。重复推送未变化的 tag 不会触发运行；如需重新构建并刷新已有 Release，请在
+对应 tag 上运行 `workflow_dispatch`（启用 `create_release`），或强制移动 tag 到新 commit。归档始终从
+tag commit 构建。若需为尚无 tag 的特定 commit 发布版本：
 
 ```bash
-git tag deepseek-harness-linux-0.4.0-rc.1
-git push origin deepseek-harness-linux-0.4.0-rc.1
+git tag deepseek-harness-linux-<version> <commit>
+git push origin deepseek-harness-linux-<version>
 ```

@@ -1,27 +1,28 @@
 # DeepSeek Harness for Linux
 
 Offline Ubuntu 24.04 amd64 bundle assembled from the `origin/deepseek-harness`
-source submodule (version `0.4.0-rc.1`).
+source submodule (version `@VERSION@`).
 
 ## Contents
 
-- `deepseek-harness-desktop_0.4.0-rc.1_amd64.deb` — Electron desktop client
+- `deepseek-harness-desktop_@VERSION@_amd64.deb` — Electron desktop client
   (`DeepSeek Harness` application menu entry and `deepseek-harness-desktop` launcher).
-- `deepseek-harness-light_0.4.0-rc.1_amd64.deb` — command-line-only runtime
+- `deepseek-harness-light_@VERSION@_amd64.deb` — command-line-only runtime
   (`deepseek-harness` / `dsh`), starts the Web UI or a line-oriented terminal UI.
-- `nodejs_24.24.0-1nodesource1_amd64.deb` — Node.js 24 runtime required by the light package.
-- `nodejs/node-v24.24.0-linux-x64.tar.xz` — upstream Node.js distribution used to build and
+- `@NODEJS_DEB_NAME@` — Node.js 24 runtime required by the light package.
+- `nodejs/@NODE_TARBALL_NAME@` — upstream Node.js distribution used to build and
   kept for reference.
 - `deps/*.deb` — complete Ubuntu runtime dependency closure of both packages
   (Electron GTK/NSS/X11/GBM/ALSA libraries, `xdg-utils`, fonts, Python runtime
   required by Node.js, etc.).
+- `BUILD-INFO.txt` — build metadata (version, upstream commit, Node.js version and target).
 - `SHA256SUMS` — checksums for the bundled installers.
 
 ## Install (offline)
 
 ```sh
-unzip deepseek-harness-linux-0.4.0-rc.1.zip
-cd deepseek-harness-linux-0.4.0-rc.1
+unzip deepseek-harness-linux-@VERSION@.zip
+cd deepseek-harness-linux-@VERSION@
 sudo ./install.sh              # both packages
 sudo ./install.sh light        # only the command-line package (plus Node.js)
 sudo ./install.sh desktop      # only the desktop package
@@ -47,11 +48,11 @@ browser. `deepseek-harness web` uses the upstream Web profile and needs a model
 API key configured in the UI or through `DEEPSEEK_API_KEY` in the environment
 or workspace `.env`.
 
-The light package uses upstream 0.4.0-rc.1, which does not ship a full-screen
-`tui` profile. `deepseek-harness tui` therefore provides an interactive
+The light package's `deepseek-harness tui` command provides an interactive
 line-oriented terminal UI on top of the supported `dsh headless --json` runner
-and keeps one Session across turns. Use `/help`, `/new`, `/session`, `/exit`
-inside it; it uses the same API-key configuration as `dsh headless`.
+and keeps one Session across turns; the launcher always routes `tui` to this
+wrapper. Use `/help`, `/new`, `/session`, `/exit` inside it; it uses the same
+API-key configuration as `dsh headless`.
 
 `deps/` and `nodejs/` were downloaded during packaging from the configured
 Ubuntu apt sources and the official Node.js distribution; package versions are

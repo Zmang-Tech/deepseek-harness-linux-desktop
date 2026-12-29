@@ -2,10 +2,10 @@
 /**
  * Interactive terminal front-end for DeepSeek Harness.
  *
- * Upstream 0.4.0-rc.1 does not ship a full-screen TUI profile, so this small
- * line-oriented TUI runs every turn through the supported `dsh headless --json`
- * runner and keeps one persisted Session between turns. It needs the same
- * credentials as `dsh headless` (DEEPSEEK_API_KEY in the environment or .env).
+ * This small line-oriented TUI runs every turn through the supported
+ * `dsh headless --json` runner and keeps one persisted Session between turns.
+ * It needs the same credentials as `dsh headless` (DEEPSEEK_API_KEY in the
+ * environment or .env).
  */
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
@@ -34,8 +34,9 @@ Environment:
   DEEPSEEK_API_KEY      model API key (or configure it in the workspace .env)
   DSH_HOME              Harness state directory (default: ~/.dsh)
 
-Note: upstream 0.4.0-rc.1 ships no full-screen TUI profile. This command is a
-line-oriented terminal interface built on the supported headless runner.
+Note: this command is a line-oriented terminal interface built on the supported
+headless runner; upstream may also provide a full-screen TUI through its own
+profile or bundle.
 `
 
 const argv = process.argv.slice(2)

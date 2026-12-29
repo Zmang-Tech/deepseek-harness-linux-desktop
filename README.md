@@ -3,9 +3,12 @@
 **English** | [简体中文](README.zh-CN.md)
 
 Ubuntu 24.04 amd64 packaging for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
-The upstream source is tracked as the `origin/deepseek-harness` submodule (version
-`0.4.0-rc.1`); this repository builds it from source into two installable `.deb`
-packages and an offline release bundle.
+The upstream source is tracked as the `origin/deepseek-harness` submodule; CI
+syncs it to the latest upstream source on default builds, so pushing to this
+repository builds the current upstream version without manually updating the
+submodule (tag pushes and explicit refs build the selected commit). This
+repository builds it from source into two installable `.deb` packages and an
+offline release bundle.
 
 ## Demo
 
@@ -29,9 +32,12 @@ packages and an offline release bundle.
 | `dist/deepseek-harness-light_<version>_amd64.deb` | CLI-only runtime (`deepseek-harness` / `dsh`): Web UI or interactive terminal UI |
 | `dist/deepseek-harness-linux-<version>.zip` | Archive bundle with both `.deb`s, Node.js `.deb` + tarball and the complete `deps/*.deb` closure |
 
-`<version>` is read from `origin/deepseek-harness/package.json` (currently
-`0.4.0-rc.1`, which is also the version of the upstream commit `a27af8b272`
-pinned by the `origin/deepseek-harness` submodule).
+`<version>` is read from `origin/deepseek-harness/package.json`; no version is
+hardcoded here. CI resolves the latest upstream source (by default the upstream
+default branch `master`; `latest-tag` or an explicit ref can be selected for
+manual runs), updates the submodule (and commits the pointer bump to `main` on
+branch pushes), builds that version and creates
+`deepseek-harness-linux-<version>` when it has not been released yet.
 
 ## Layout
 
@@ -42,13 +48,13 @@ build_desktop.sh         sources build.sh, builds the desktop .deb
 build_light.sh           sources build.sh, builds the light .deb
 configs/light/           light wrappers, line-mode terminal UI, runtime assembler
 configs/desktop/         desktop entry, launcher and icons
-configs/archive/         offline install.sh + README placed in the release zip
+configs/archive/         offline install.sh + README template rendered into the release zip
 configs/deps/            apt dependency package list and manifests
-configs/scripts/         primary-runtime prefetch and apt dependency fetcher
+configs/scripts/         upstream sync, primary-runtime prefetch and apt dependency fetcher
 nodejs/                  Node.js 24.24.0 linux-x64 tarball (build runtime)
 deps/                    Node.js .deb + Ubuntu 24.04 runtime dependency .debs
 origin/deepseek-harness/ upstream source submodule (built in place)
-.github/workflows/       CI: build, test, archive and release the tag bundle
+.github/workflows/       CI: sync upstream, build, test, archive and release
 ```
 
 `nodejs/` and `deps/` are populated by the build (or `./build.sh deps`); the
@@ -110,10 +116,10 @@ deepseek-harness headless "task"             # one-shot task
 dsh --help                                   # raw upstream CLI
 ```
 
-Upstream 0.4.0-rc.1 has no built-in full-screen `tui` profile, so
 `deepseek-harness tui` is a line-oriented interactive terminal front-end over
 the supported `dsh headless --json` runner and keeps a persisted Session
-between turns. The Web UI profile and headless mode are upstream features.
+between turns; the light launcher always routes `tui` to this wrapper. The Web
+UI profile and headless mode are upstream features.
 
 The desktop package installs `/opt/deepseek-harness-desktop`, the launcher
 `/usr/bin/deepseek-harness-desktop`, and
@@ -137,16 +143,58 @@ Ubuntu apt sources and NodeSource.
 ## CI and release
 
 `.github/workflows/build-linux-desktop.yml` runs on pushes/PRs to `main`, on
-`deepseek-harness-linux-*` tags, and via `workflow_dispatch`. It installs the
-build prerequisites, runs `./build.sh deps`, builds the light and desktop
-packages, creates the archive, runs the smoke tests, uploads the bundle, and on
-a `deepseek-harness-linux-<version>` tag (or workflow dispatch with
-`create_release: true`) publishes the GitHub Release with
-`deepseek-harness-linux-<version>.zip`.
+`deepseek-harness-linux-*` tags, and via `workflow_dispatch`.
 
-To publish manually:
+- Every non-tag build syncs `origin/deepseek-harness` to the latest upstream
+  source (default branch `master`; `latest-tag` selects the highest `dsh-v*`
+  semantic version, including `-rc`/`-alpha` pre-releases) and reads the version
+  and release tag from the synced `package.json`. Because the default branch is
+  followed, fixes merged upstream after a tag are built too; if `package.json`
+  still names an already released version, the existing release is left
+  unchanged. If `package.json` names a new version before upstream tags it, the
+  release is created from that commit and its notes link the commit rather than
+  an upstream release.
+- On pushes to `main` (and manual runs on `main` with the default
+  `upstream_ref: latest` or `latest-tag`), CI first fast-forwards to
+  `origin/main`, then commits and pushes the submodule pointer bump as
+  `github-actions[bot]`. Pushes made with `GITHUB_TOKEN` do not trigger another
+  workflow run, and the repository always records the upstream commit that was
+  built. Automatic `latest` tracking refuses backwards updates and same-version
+  non-descendant replacements; explicit refs such as `latest-tag` may
+  intentionally re-pin.
+- CI then installs the build prerequisites and dependencies, builds the light
+  and desktop packages, creates the archive, installs the offline bundle, runs
+  the smoke tests and uploads the workflow artifact.
+- After the smoke tests pass, a push to `main` automatically creates the
+  lightweight tag `deepseek-harness-linux-<version>` on the built commit and
+  publishes a GitHub Release with
+  `deepseek-harness-linux-<version>.zip` when that version has no Linux release
+  yet (the release is marked pre-release for `-rc`/`-alpha` versions). If the
+  release already exists, the run still builds and tests the latest version but
+  does not republish it.
+- Pushing a new `deepseek-harness-linux-<version>` tag builds the commit the tag
+  points to, validates that the tag matches the submodule's
+  `package.json` version, and refreshes that release's archive asset. A release
+  asset is only ever published for its own tag commit; re-pushing an unchanged
+  tag does nothing, so use `workflow_dispatch` on the tag to refresh it.
+- `workflow_dispatch` accepts `upstream_ref` (`latest` for the default branch,
+  `latest-tag` for the newest `dsh-v*` release tag, `pinned` for the submodule
+  commit, or an explicit tag/branch/commit) and `create_release`. Manual runs
+  with a specific upstream ref build that ref without updating `main`;
+  `create_release` is supported on `main` with `upstream_ref` `latest`,
+  `latest-tag` or `pinned`, and on a `deepseek-harness-linux-*` tag (which
+  always builds the pinned tag commit). Refreshing an existing release is only
+  possible from its tag commit, by pushing a new tag for that commit or
+  dispatching on the tag.
+
+Manual tag-based publishing is no longer required for a new upstream version.
+Re-pushing an unchanged tag is a no-op and does not trigger a run; to rebuild
+and refresh an existing release, run `workflow_dispatch` on the tag with
+`create_release: true` (or force-move the tag to a new commit). The archive is
+always built from the tag commit. To publish a version from a specific commit
+that has no tag yet:
 
 ```bash
-git tag deepseek-harness-linux-0.4.0-rc.1
-git push origin deepseek-harness-linux-0.4.0-rc.1
+git tag deepseek-harness-linux-<version> <commit>
+git push origin deepseek-harness-linux-<version>
 ```

@@ -8,16 +8,24 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      upstream_ref:
+        description: 'Upstream ref to build: latest (default branch), latest-tag, pinned, a dsh-v* tag, branch, or commit'
+        type: string
+        default: latest
       create_release:
-        description: 'Create/refresh the GitHub Release for the built version'
+        description: 'Create/refresh the GitHub Release for the built version (main or tag; latest/latest-tag/pinned)'
         type: boolean
         default: false
 
+# Auto-sync commits, tag creation and release publication need write access.
+# PR builds never persist these credentials (see checkout below).
 permissions:
   contents: write
 
 concurrency:
-  group: build-linux-desktop-${{ github.ref }}
+  # Serialize all release-capable runs (main, tags, dispatch) so tag and
+  # release publication cannot race; PR runs stay isolated per PR ref.
+  group: build-linux-desktop-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
   cancel-in-progress: false
 
 env:
@@ -39,6 +47,55 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          # PR builds never need write credentials; keep the token out of .git/config.
+          persist-credentials: ${{ github.event_name != 'pull_request' }}
+
+      - name: Validate release request
+        if: github.event_name == 'workflow_dispatch' && inputs.create_release
+        env:
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            exit 0
+          fi
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "create_release requires running workflow_dispatch on main or on a deepseek-harness-linux-* tag (got ${GITHUB_REF})." >&2
+            exit 1
+          fi
+          case "$INPUT_UPSTREAM_REF" in
+            ""|latest|latest-tag|pinned) ;;
+            *) echo "create_release supports upstream_ref latest, latest-tag or pinned (got ${INPUT_UPSTREAM_REF})." >&2; exit 1 ;;
+          esac
+
+      - name: Sync upstream source and version
+        id: upstream
+        env:
+          # Tag refs always build the pinned tag commit; other runs follow the
+          # latest upstream source unless workflow_dispatch overrides upstream_ref.
+          UPSTREAM_REF: ${{ github.ref_type == 'tag' && 'pinned' || (github.event_name == 'workflow_dispatch' && inputs.upstream_ref || 'latest') }}
+          # Main pushes and manual main runs with the default ref fast-forward
+          # main and commit the submodule pointer bump back to main.
+          AUTO_SYNC_MAIN: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.upstream_ref == 'latest' || inputs.upstream_ref == 'latest-tag' || inputs.upstream_ref == ''))) }}
+        run: |
+          set -euo pipefail
+          args=(--root . --ref "$UPSTREAM_REF" --github-output "$GITHUB_OUTPUT")
+          if [ "$AUTO_SYNC_MAIN" = "true" ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            args+=(--advance-main --commit-main)
+          fi
+          python3 configs/scripts/sync-upstream.py "${args[@]}"
+
+      - name: Validate release tag
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
+          EXPECTED_TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "$EXPECTED_TAG" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match upstream version ${VERSION} (expected ${EXPECTED_TAG})." >&2
+            exit 1
+          fi
 
       - name: Install build prerequisites
         run: |
@@ -55,7 +112,7 @@ jobs:
             origin/deepseek-harness/apps/desktop/.desktop-build/downloads
             nodejs/*.tar.xz
             deps/*.deb
-          key: dsh-linux-deps-${{ runner.os }}-${{ hashFiles('configs/deps/packages.txt', 'origin/deepseek-harness/pnpm-lock.yaml', 'origin/deepseek-harness/scripts/primary-runtime/lock.json') }}
+          key: dsh-linux-deps-${{ runner.os }}-${{ hashFiles('build.sh', 'configs/deps/packages.txt', 'configs/scripts/fetch-deps.py', 'origin/deepseek-harness/pnpm-lock.yaml', 'origin/deepseek-harness/scripts/primary-runtime/lock.json') }}
           restore-keys: |
             dsh-linux-deps-${{ runner.os }}-
 
@@ -86,8 +143,10 @@ jobs:
         run: ./build.sh test
 
       - name: Collect package metadata
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
         run: |
-          version="$(python3 -c 'import json; print(json.load(open("origin/deepseek-harness/package.json"))["version"])')"
+          version="$VERSION"
           {
             echo "## DeepSeek Harness Linux ${version}"
             echo
@@ -114,43 +173,172 @@ jobs:
 
       - name: Publish GitHub Release
         if: >-
-          startsWith(github.ref, 'refs/tags/deepseek-harness-linux-') ||
+          github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && inputs.create_release)
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.upstream.outputs.version }}
+          RELEASE_TAG: ${{ steps.upstream.outputs.tag }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.upstream_tag }}
+          UPSTREAM_COMMIT: ${{ steps.upstream.outputs.upstream_commit }}
+          TARGET_SHA: ${{ steps.upstream.outputs.target_sha }}
+          INPUT_UPSTREAM_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.upstream_ref || '' }}
+          INPUT_CREATE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.create_release || false }}
         run: |
-          version="$(python3 -c 'import json; print(json.load(open("origin/deepseek-harness/package.json"))["version"])')"
-          tag="deepseek-harness-linux-${version}"
+          set -euo pipefail
+          version="$VERSION"
+          tag="$RELEASE_TAG"
+          target_sha="$TARGET_SHA"
+          [ -n "$version" ] && [ -n "$tag" ] && [ -n "$target_sha" ] || { echo "missing version/tag/target from upstream sync" >&2; exit 1; }
           archive="dist/${tag}.zip"
           [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
+
+          release_exists() {
+            local attempt out
+            for attempt in 1 2 3; do
+              if out="$(gh release view "$1" --json id 2>&1)"; then
+                return 0
+              fi
+              if printf '%s' "$out" | grep -qiE 'release not found|HTTP 404|404 Not Found'; then
+                return 1
+              fi
+              echo "gh release view attempt ${attempt} failed: ${out}" >&2
+              sleep $((attempt * 2))
+            done
+            return 2
+          }
+
+          remote_tag_commit() {
+            local lines="" errfile sha ref peeled="" plain=""
+            errfile="$(mktemp)"
+            if ! lines="$(git ls-remote origin "refs/tags/$1" "refs/tags/$1^{}" 2>"$errfile")"; then
+              echo "git ls-remote failed: $(cat "$errfile")" >&2
+              rm -f "$errfile"
+              return 2
+            fi
+            if [ -s "$errfile" ]; then
+              cat "$errfile" >&2
+            fi
+            rm -f "$errfile"
+            while read -r sha ref; do
+              [ -n "${ref:-}" ] || continue
+              if [[ ! "$sha" =~ ^[0-9a-f]+$ ]] || [ "${#sha}" -lt 40 ]; then
+                continue
+              fi
+              case "$ref" in
+                *'^{}') peeled="$sha" ;;
+                *) plain="${plain:-$sha}" ;;
+              esac
+            done <<< "$lines"
+            if [ -n "$peeled" ]; then printf '%s\n' "$peeled"; elif [ -n "$plain" ]; then printf '%s\n' "$plain"; fi
+            return 0
+          }
+
+          upload_archive() {
+            local attempt
+            for attempt in 1 2; do
+              if gh release upload "$tag" "$archive" --clobber; then
+                return 0
+              fi
+              echo "gh release upload attempt ${attempt} failed" >&2
+              [ "$attempt" -eq 1 ] && sleep 5
+            done
+            return 1
+          }
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            [ "$INPUT_CREATE_RELEASE" = "true" ] || { echo "workflow_dispatch create_release=false; skipping release publication"; exit 0; }
+            if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+              if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+                echo "create_release requires running workflow_dispatch on main or on a deepseek-harness-linux-* tag (got ${GITHUB_REF})." >&2
+                exit 1
+              fi
+              case "$INPUT_UPSTREAM_REF" in
+                ""|latest|latest-tag|pinned) ;;
+                *) echo "create_release supports upstream_ref latest, latest-tag or pinned (got ${INPUT_UPSTREAM_REF})." >&2; exit 1 ;;
+              esac
+            fi
+          fi
+
+          release_state=0
+          if release_exists "$tag"; then
+            release_state=1
+          else
+            rc=$?
+            if [ "$rc" -ne 1 ]; then
+              echo "could not determine whether release ${tag} exists" >&2
+              exit 1
+            fi
+          fi
+
+          # A main push publishes a version only when it has no release yet.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$release_state" -eq 1 ]; then
+            echo "Release ${tag} already exists; skipping publication for main push."
+            exit 0
+          fi
+
+          # A release asset must belong to its tag commit, never to a newer build.
+          if ! tag_commit="$(remote_tag_commit "$tag")"; then
+            echo "could not query remote tag ${tag}" >&2
+            exit 1
+          fi
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$target_sha" ]; then
+            echo "Tag ${tag} already exists at ${tag_commit}, but this build is from ${target_sha}." >&2
+            echo "Refusing to publish a mismatched archive; rebuild the tag commit by pushing or dispatching on tag ${tag}." >&2
+            exit 1
+          fi
+
+          build_info=".build/archive/${tag}/BUILD-INFO.txt"
+          [ -f "$build_info" ] || { echo "missing $build_info" >&2; exit 1; }
+          node_version="$(sed -n 's/^nodejs_version=//p' "$build_info" | head -n 1)"
+          [ -n "$node_version" ] || { echo "missing nodejs_version in $build_info" >&2; exit 1; }
+          node_deb="$(sed -n 's/^nodejs_deb=//p' "$build_info" | head -n 1)"
+          if [ -z "$node_deb" ]; then
+            node_deb="$(find deps -maxdepth 1 -name "nodejs_${node_version}-*.deb" -printf '%f\n' | sort | head -n 1)"
+          fi
+          node_tarball="node-v${node_version}-linux-x64.tar.xz"
+          [ -n "$node_deb" ] && [ -f "nodejs/${node_tarball}" ] || { echo "missing Node.js artifacts for ${node_version}" >&2; exit 1; }
+          deps_count="$(find deps -maxdepth 1 -name '*.deb' ! -name 'nodejs_*.deb' | wc -l | tr -d ' ')"
+          if [ -n "$UPSTREAM_TAG" ]; then
+            upstream_line="Upstream release: https://github.com/deepseek-ai/deepseek-harness/releases/tag/${UPSTREAM_TAG}"
+          else
+            upstream_line="Upstream commit: https://github.com/deepseek-ai/deepseek-harness/commit/${UPSTREAM_COMMIT}"
+          fi
           notes="$(cat <<EOF
           Offline Ubuntu 24.04 amd64 bundle for DeepSeek Harness ${version}.
 
           Contents of \`${tag}.zip\`:
           - \`deepseek-harness-desktop_${version}_amd64.deb\` — Electron desktop client
           - \`deepseek-harness-light_${version}_amd64.deb\` — CLI-only Web UI / terminal UI package
-          - \`nodejs_24.24.0-1nodesource1_amd64.deb\` + \`nodejs/node-v24.24.0-linux-x64.tar.xz\`
-          - \`deps/*.deb\` — complete Ubuntu runtime dependency closure (217 packages)
-          - \`install.sh\`, \`README.md\`, \`SHA256SUMS\`
+          - \`${node_deb}\` + \`nodejs/${node_tarball}\`
+          - \`deps/*.deb\` — complete Ubuntu runtime dependency closure (${deps_count} packages)
+          - \`install.sh\`, \`README.md\`, \`BUILD-INFO.txt\`, \`SHA256SUMS\`
 
           Install offline: \`unzip ${tag}.zip && cd ${tag} && sudo ./install.sh\`
 
-          Upstream release: https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v${version}
+          ${upstream_line}
           EOF
           )"
+
+          if [ "$release_state" -eq 1 ]; then
+            echo "Refreshing existing release ${tag} with ${archive} ..."
+            upload_archive || exit 1
+            exit 0
+          fi
+
           prerelease=()
           case "$version" in *-*) prerelease+=(--prerelease) ;; esac
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$archive" --clobber
-          else
-            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
-              gh release create "$tag" "$archive" "${prerelease[@]}" \
-                --title "DeepSeek Harness Linux ${version}" \
-                --notes "$notes"
+          echo "Publishing release ${tag} ..."
+          publish_args=("$tag" "$archive" "${prerelease[@]}" --title "DeepSeek Harness Linux ${version}" --notes "$notes")
+          if [ -z "$tag_commit" ]; then
+            # Let GitHub create the tag atomically with the release.
+            publish_args+=(--target "$target_sha")
+          fi
+          if ! gh release create "${publish_args[@]}"; then
+            echo "gh release create failed; checking for a concurrent release ..." >&2
+            if release_exists "$tag"; then
+              upload_archive || exit 1
             else
-              gh release create "$tag" "$archive" "${prerelease[@]}" \
-                --target "$GITHUB_SHA" \
-                --title "DeepSeek Harness Linux ${version}" \
-                --notes "$notes"
+              exit 1
             fi
           fi
