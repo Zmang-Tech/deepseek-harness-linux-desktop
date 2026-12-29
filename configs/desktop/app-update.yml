@@ -1,0 +1,6 @@
+# Update feed read by electron-updater in the packaged desktop application.
+# build_desktop_deb renders @UPDATE_FEED_URL@ and @UPDATE_CHANNEL@.
+provider: generic
+url: @UPDATE_FEED_URL@
+channel: @UPDATE_CHANNEL@
+updaterCacheDirName: deepseek-harness-desktop-updater

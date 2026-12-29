@@ -47,14 +47,14 @@ build.sh                 base build library + CLI entry point
 build_desktop.sh         sources build.sh, builds the desktop .deb
 build_light.sh           sources build.sh, builds the light .deb
 configs/light/           light wrappers, line-mode terminal UI, runtime assembler
-configs/desktop/         desktop entry, launcher and icons
+configs/desktop/         desktop entry, launcher, icons and update-feed config template
 configs/archive/         offline install.sh + README template rendered into the release zip
 configs/deps/            apt dependency package list and manifests
-configs/scripts/         upstream sync, primary-runtime prefetch and apt dependency fetcher
+configs/scripts/         upstream sync, update-feed publisher, primary-runtime prefetch and apt dependency fetcher
 nodejs/                  Node.js 24.24.0 linux-x64 tarball (build runtime)
 deps/                    Node.js .deb + Ubuntu 24.04 runtime dependency .debs
 origin/deepseek-harness/ upstream source submodule (built in place)
-.github/workflows/       CI: sync upstream, build, test, archive and release
+.github/workflows/       CI: sync upstream, build, test, archive, release and update feed
 ```
 
 `nodejs/` and `deps/` are populated by the build (or `./build.sh deps`); the
@@ -127,6 +127,29 @@ The desktop package installs `/opt/deepseek-harness-desktop`, the launcher
 `deepseek-harness`). Launch it from the application menu or with
 `deepseek-harness-desktop`.
 
+### Desktop in-app updates
+
+The desktop `.deb` embeds `resources/app-update.yml` and
+`resources/package-type` (`deb`), so DeepSeek Harness uses electron-updater's
+Linux `DebUpdater`. The update feed is published as `stable-linux.yml` (plus
+`develop-linux.yml` / `nightly-linux.yml` aliases) on the dedicated
+[`update-feed`](https://github.com/Zmang-Tech/deepseek-harness-linux-desktop/releases/tag/update-feed)
+release, and the app reads it through a `generic` provider. The embedded URL is
+derived from `GITHUB_REPOSITORY` in CI (forks get their own repository); local
+builds can override `DSH_LINUX_UPDATE_REPO`, `DSH_LINUX_UPDATE_FEED_TAG` or
+`DSH_LINUX_UPDATE_FEED_URL`.
+
+Each published release attaches standalone desktop and light `.deb` assets.
+When the feed advertises a newer version, the desktop client downloads the
+desktop `.deb`, verifies the SHA-512 from the feed, asks for confirmation and
+installs it with `dpkg -i` through `pkexec` (a polkit password prompt may
+appear), then restarts. Automatic checks never prompt or download; use
+**Check for Updates** in the application menu or the sidebar update control.
+In-app updates require network access to GitHub and a working `pkexec`/polkit
+agent. The first install must come from a build that already contains the
+updater configuration; the light CLI package is still upgraded by installing a
+newer `.deb`.
+
 ## Dependency closure
 
 `configs/deps/direct-desktop-packages.txt` lists the shared-library packages
@@ -172,6 +195,11 @@ Ubuntu apt sources and NodeSource.
   yet (the release is marked pre-release for `-rc`/`-alpha` versions). If the
   release already exists, the run still builds and tests the latest version but
   does not republish it.
+- Each published release attaches the offline zip plus standalone desktop and
+  light `.deb` assets, and updates the monotonic desktop update feed
+  (`stable-linux.yml`, with `develop-linux.yml` / `nightly-linux.yml` aliases)
+  on the dedicated `update-feed` release. Older versions never replace a newer
+  feed version; `update-feed` is machine-readable metadata, not an installer.
 - Pushing a new `deepseek-harness-linux-<version>` tag builds the commit the tag
   points to, validates that the tag matches the submodule's
   `package.json` version, and refreshes that release's archive asset. A release

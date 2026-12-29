@@ -29,6 +29,15 @@ DEPS_DIR="$ROOT/deps"
 CONFIGS_DIR="$ROOT/configs"
 DESKTOP_UNPACKED="$UPSTREAM/apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked"
 
+# Desktop in-app update feed (generic electron-updater provider). CI overrides
+# the repository from GITHUB_REPOSITORY; forks and local builds can override
+# any of these through the environment.
+UPDATE_REPO="${DSH_LINUX_UPDATE_REPO:-${GITHUB_REPOSITORY:-Zmang-Tech/deepseek-harness-linux-desktop}}"
+UPDATE_FEED_TAG="${DSH_LINUX_UPDATE_FEED_TAG:-update-feed}"
+UPDATE_CHANNEL="${DSH_LINUX_UPDATE_CHANNEL:-stable}"
+UPDATE_FEED_URL="${DSH_LINUX_UPDATE_FEED_URL:-https://github.com/${UPDATE_REPO}/releases/download/${UPDATE_FEED_TAG}/}"
+UPDATE_FEED_URL="${UPDATE_FEED_URL%/}/"
+
 log() { printf '\033[1;34m[build]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[build] warning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[build] error:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -186,6 +195,15 @@ build_desktop_deb() {
     "$stage/usr/share/icons/hicolor/512x512/apps" "$stage/usr/share/doc/deepseek-harness-desktop"
   cp -a "$DESKTOP_UNPACKED/." "$stage/opt/deepseek-harness-desktop/"
   chmod 4755 "$stage/opt/deepseek-harness-desktop/chrome-sandbox"
+  # electron-updater uses DebUpdater on Linux when package-type is "deb" and
+  # reads the generic feed URL from app-update.yml at runtime.
+  local resources="$stage/opt/deepseek-harness-desktop/resources"
+  printf 'deb' > "$resources/package-type"
+  sed -e "s|@UPDATE_FEED_URL@|${UPDATE_FEED_URL}|g" \
+      -e "s|@UPDATE_CHANNEL@|${UPDATE_CHANNEL}|g" \
+      "$CONFIGS_DIR/desktop/app-update.yml" > "$resources/app-update.yml"
+  chmod 0644 "$resources/package-type" "$resources/app-update.yml"
+  grep -q '@[A-Z][A-Z_]*@' "$resources/app-update.yml" && die "app-update.yml has unrendered placeholders"
   install -m 0755 "$CONFIGS_DIR/desktop/deepseek-harness-desktop" "$stage/usr/bin/deepseek-harness-desktop"
   install -m 0644 "$CONFIGS_DIR/desktop/deepseek-harness.desktop" "$stage/usr/share/applications/deepseek-harness.desktop"
   install -m 0644 "$CONFIGS_DIR/desktop/deepseek-harness-1024.png" "$stage/usr/share/icons/hicolor/1024x1024/apps/deepseek-harness.png"
@@ -201,6 +219,11 @@ Launch from the application menu ("DeepSeek Harness") or run:
 The application and its dsh runtime are installed under
 /opt/deepseek-harness-desktop. A desktop entry and icons are registered in
 /usr/share/applications and /usr/share/icons/hicolor.
+
+In-app updates: the desktop client checks its configured update feed and can
+download and install a newer desktop .deb package from the release page after
+confirmation (using pkexec/dpkg). Run "Check for Updates" from the application
+menu or use the update indicator in the sidebar.
 EOF
   local depends=""
   local tmp
@@ -306,6 +329,7 @@ build_archive() {
   sed -e "s|@VERSION@|$version|g" \
       -e "s|@NODEJS_DEB_NAME@|$NODEJS_DEB_NAME|g" \
       -e "s|@NODE_TARBALL_NAME@|${NODE_DIST}.tar.xz|g" \
+      -e "s|@UPDATE_FEED_URL@|${UPDATE_FEED_URL}|g" \
       "$CONFIGS_DIR/archive/README.md" > "$stage/README.md"
   chmod 0644 "$stage/README.md"
   grep -q '@[A-Z][A-Z_]*@' "$stage/README.md" && die "archive README has unrendered placeholders"
@@ -318,6 +342,7 @@ upstream_commit=$commit
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 nodejs_version=${NODE_VERSION}
 nodejs_deb=${NODEJS_DEB_NAME}
+update_feed=${UPDATE_FEED_URL}
 target=ubuntu-24.04-amd64
 EOF
   log "Generating SHA256SUMS and release zip ..."
@@ -428,6 +453,10 @@ test_desktop() {
   [ -x /usr/bin/deepseek-harness-desktop ] || die "desktop launcher missing"
   [ -f /usr/share/applications/deepseek-harness.desktop ] || die "desktop entry missing"
   grep -q '^Exec=/opt/deepseek-harness-desktop/deepseek-harness' /usr/share/applications/deepseek-harness.desktop || die "desktop Exec entry mismatch"
+  [ -f /opt/deepseek-harness-desktop/resources/app-update.yml ] || die "desktop update configuration missing"
+  [ "$(cat /opt/deepseek-harness-desktop/resources/package-type 2>/dev/null)" = "deb" ] || die "desktop updater package-type is not deb"
+  grep -q '^provider: generic$' /opt/deepseek-harness-desktop/resources/app-update.yml || die "desktop update provider is not generic"
+  grep -q '^url: https://' /opt/deepseek-harness-desktop/resources/app-update.yml || die "desktop update feed URL missing"
   command -v xvfb-run >/dev/null 2>&1 || { warn "xvfb-run not available; skipping live Electron smoke"; return 0; }
   local tmp logfile
   tmp="$(mktemp -d)"

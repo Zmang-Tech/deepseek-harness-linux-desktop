@@ -54,6 +54,22 @@ and keeps one Session across turns; the launcher always routes `tui` to this
 wrapper. Use `/help`, `/new`, `/session`, `/exit` inside it; it uses the same
 API-key configuration as `dsh headless`.
 
+## In-app updates
+
+The desktop package includes `resources/app-update.yml` and
+`resources/package-type` (`deb`) so DeepSeek Harness can check its update feed
+and install a newer desktop package in place. The stable feed is:
+
+`@UPDATE_FEED_URL@stable-linux.yml`
+
+When a newer version is offered, the client downloads the matching
+`deepseek-harness-desktop_<version>_amd64.deb`, verifies its SHA-512 from the
+feed, asks for confirmation and installs it with `dpkg -i` through `pkexec`
+(a polkit password prompt may appear); the application then restarts. In-app
+updates require network access to GitHub and a working `pkexec`/polkit agent.
+The light CLI package is updated by installing a newer release package, not by
+the desktop updater.
+
 `deps/` and `nodejs/` were downloaded during packaging from the configured
 Ubuntu apt sources and the official Node.js distribution; package versions are
 the current Ubuntu 24.04 candidates at build time.

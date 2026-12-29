@@ -41,14 +41,14 @@ build.sh                 基础构建脚本库 + 命令行入口
 build_desktop.sh         引用 build.sh，构建桌面端 .deb
 build_light.sh           引用 build.sh，构建轻量级 .deb
 configs/light/           轻量端包装脚本、行模式终端 UI、运行时组装脚本
-configs/desktop/         桌面入口、启动器和图标
+configs/desktop/         桌面入口、启动器、图标与更新源配置模板
 configs/archive/         随发布 zip 分发的离线 install.sh + README 模板（构建时渲染版本号）
 configs/deps/            apt 依赖包清单与清单文件
-configs/scripts/         上游同步、primary-runtime 预取与 apt 依赖下载脚本
+configs/scripts/         上游同步、更新源发布、primary-runtime 预取与 apt 依赖下载脚本
 nodejs/                  Node.js 24.24.0 linux-x64 压缩包（构建运行时）
 deps/                    Node.js .deb + Ubuntu 24.04 运行时依赖 .debs
 origin/deepseek-harness/ 上游源码子模块（就地构建）
-.github/workflows/       CI：同步上游、构建、测试、归档并发布
+.github/workflows/       CI：同步上游、构建、测试、归档、发布并更新更新源
 ```
 
 `nodejs/` 和 `deps/` 由构建过程填充（或执行 `./build.sh deps`）；下载的二进制文件被 git 忽略，
@@ -115,6 +115,22 @@ headless 模式为上游原生功能。
 `/usr/share/applications/deepseek-harness.desktop`（图标名 `deepseek-harness`）。
 可从应用菜单或使用 `deepseek-harness-desktop` 启动。
 
+### 桌面端应用内更新
+
+桌面端 `.deb` 内置了 `resources/app-update.yml` 与 `resources/package-type`（`deb`），因此
+DeepSeek Harness 会使用 electron-updater 的 Linux `DebUpdater`。更新源以 `stable-linux.yml`
+（以及 `develop-linux.yml` / `nightly-linux.yml` 别名）发布在专用的
+[`update-feed`](https://github.com/Zmang-Tech/deepseek-harness-linux-desktop/releases/tag/update-feed)
+Release 中，应用通过 `generic` provider 读取。CI 中嵌入的地址由 `GITHUB_REPOSITORY` 推导（fork 会指向
+自己的仓库）；本地构建可用 `DSH_LINUX_UPDATE_REPO`、`DSH_LINUX_UPDATE_FEED_TAG` 或
+`DSH_LINUX_UPDATE_FEED_URL` 覆盖。
+
+每个发布版本都会附带独立的桌面端/轻量端 `.deb` 资产。当更新源提供更高版本时，桌面端会下载桌面端
+`.deb`、按更新源中的 SHA-512 校验、请求确认后通过 `pkexec` 调用 `dpkg -i` 安装（可能弹出 polkit 密码
+框），随后重启。自动检查不会弹窗或下载；可通过应用菜单的“检查更新”或侧栏更新入口手动触发。应用内更新
+需要能访问 GitHub 以及可用的 `pkexec`/polkit 代理。首次安装必须使用已包含更新配置的构建包；轻量 CLI
+包仍需通过安装新版 `.deb` 升级。
+
 ## 依赖闭包
 
 `configs/deps/direct-desktop-packages.txt` 列出了 Electron 二进制及其捆绑库所需的共享库包
@@ -145,6 +161,10 @@ tag 以及 `workflow_dispatch` 时运行。
   `deepseek-harness-linux-<version>`，并发布包含 `deepseek-harness-linux-<version>.zip` 的
   GitHub Release（对 `-rc`/`-alpha` 版本标记为预发布）。若该版本的 Release 已存在，则仍会构建和测试
   最新版本，但不会重复发布。
+- 每个发布版本都会附带离线 zip 以及独立的桌面端/轻量端 `.deb` 资产，并更新专用的 `update-feed`
+  Release 中的单调递增桌面端更新源（`stable-linux.yml`，以及 `develop-linux.yml` /
+  `nightly-linux.yml` 别名）。旧版本不会覆盖更新源中的新版本；`update-feed` 只是机器可读的更新元数据，
+  不是安装包。
 - 推送新的 `deepseek-harness-linux-<version>` tag 时，会构建该 tag 指向的 commit，校验 tag 与子模块
   `package.json` 版本一致，并发布/刷新该 Release 的归档资产；Release 资产只会对应其 tag 指向的 commit。
   重复推送未变化的 tag 不会触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。

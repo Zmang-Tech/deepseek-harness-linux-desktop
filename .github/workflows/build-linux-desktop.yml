@@ -35,6 +35,10 @@ env:
   # Upstream defaults to TypeScript 7 under CI=true; serialize build gates to
   # keep its cold-build peak memory comfortable on the 16 GiB hosted runner.
   DSH_GATE_CONCURRENCY: '1'
+  # Desktop in-app update feed embedded into app-update.yml and published after
+  # each release; GITHUB_REPOSITORY supplies the feed repository in CI.
+  DSH_LINUX_UPDATE_FEED_TAG: update-feed
+  DSH_LINUX_UPDATE_CHANNEL: stable
 
 jobs:
   build:
@@ -192,6 +196,11 @@ jobs:
           [ -n "$version" ] && [ -n "$tag" ] && [ -n "$target_sha" ] || { echo "missing version/tag/target from upstream sync" >&2; exit 1; }
           archive="dist/${tag}.zip"
           [ -f "$archive" ] || { echo "missing $archive" >&2; exit 1; }
+          desktop_deb="dist/deepseek-harness-desktop_${version}_amd64.deb"
+          light_deb="dist/deepseek-harness-light_${version}_amd64.deb"
+          [ -f "$desktop_deb" ] || { echo "missing $desktop_deb" >&2; exit 1; }
+          [ -f "$light_deb" ] || { echo "missing $light_deb" >&2; exit 1; }
+          release_assets=("$archive" "$desktop_deb" "$light_deb")
 
           release_exists() {
             local attempt out
@@ -234,16 +243,26 @@ jobs:
             return 0
           }
 
-          upload_archive() {
+          upload_assets() {
             local attempt
             for attempt in 1 2; do
-              if gh release upload "$tag" "$archive" --clobber; then
+              if gh release upload "$tag" "${release_assets[@]}" --clobber; then
                 return 0
               fi
               echo "gh release upload attempt ${attempt} failed" >&2
               [ "$attempt" -eq 1 ] && sleep 5
             done
             return 1
+          }
+
+          publish_update_feed() {
+            python3 configs/scripts/publish-update-feed.py \
+              --deb "$desktop_deb" \
+              --version "$version" \
+              --release-tag "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --feed-tag "${DSH_LINUX_UPDATE_FEED_TAG:-update-feed}" \
+              --output "dist/stable-linux.yml"
           }
 
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
@@ -316,20 +335,23 @@ jobs:
 
           Install offline: \`unzip ${tag}.zip && cd ${tag} && sudo ./install.sh\`
 
+          In-app updates: the desktop package checks the update feed and installs newer desktop \`.deb\` releases after confirmation; standalone \`.deb\` assets are attached.
+
           ${upstream_line}
           EOF
           )"
 
           if [ "$release_state" -eq 1 ]; then
-            echo "Refreshing existing release ${tag} with ${archive} ..."
-            upload_archive || exit 1
+            echo "Refreshing existing release ${tag} with archive and standalone .deb assets ..."
+            upload_assets || exit 1
+            publish_update_feed
             exit 0
           fi
 
           prerelease=()
           case "$version" in *-*) prerelease+=(--prerelease) ;; esac
           echo "Publishing release ${tag} ..."
-          publish_args=("$tag" "$archive" "${prerelease[@]}" --title "DeepSeek Harness Linux ${version}" --notes "$notes")
+          publish_args=("$tag" "${release_assets[@]}" "${prerelease[@]}" --title "DeepSeek Harness Linux ${version}" --notes "$notes")
           if [ -z "$tag_commit" ]; then
             # Let GitHub create the tag atomically with the release.
             publish_args+=(--target "$target_sha")
@@ -337,8 +359,9 @@ jobs:
           if ! gh release create "${publish_args[@]}"; then
             echo "gh release create failed; checking for a concurrent release ..." >&2
             if release_exists "$tag"; then
-              upload_archive || exit 1
+              upload_assets || exit 1
             else
               exit 1
             fi
           fi
+          publish_update_feed
