@@ -64,11 +64,14 @@ and install a newer desktop package in place. The stable feed is:
 
 When a newer version is offered, the client downloads the matching
 `deepseek-harness-desktop_<version>_amd64.deb`, verifies its SHA-512 from the
-feed, asks for confirmation and installs it with `dpkg -i` through `pkexec`
-(a polkit password prompt may appear); the application then restarts. In-app
-updates require network access to GitHub and a working `pkexec`/polkit agent.
-The light CLI package is updated by installing a newer release package, not by
-the desktop updater.
+feed, asks for confirmation and installs it with `dpkg -i` through `pkexec` or
+another available sudo helper (a polkit password prompt may appear); the
+application then restarts. If `dpkg` reports missing dependencies, the updater
+may run `apt-get install -f -y` through the same helper, which needs apt network
+access. In-app updates require network access to GitHub and a working
+polkit/sudo helper. Updates install an unsigned package as root, so only use
+the configured feed and protect release write access. The light CLI package is
+updated by installing a newer release package, not by the desktop updater.
 
 `deps/` and `nodejs/` were downloaded during packaging from the configured
 Ubuntu apt sources and the official Node.js distribution; package versions are

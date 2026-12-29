@@ -135,20 +135,42 @@ Linux `DebUpdater`. The update feed is published as `stable-linux.yml` (plus
 `develop-linux.yml` / `nightly-linux.yml` aliases) on the dedicated
 [`update-feed`](https://github.com/Zmang-Tech/deepseek-harness-linux-desktop/releases/tag/update-feed)
 release, and the app reads it through a `generic` provider. The embedded URL is
-derived from `GITHUB_REPOSITORY` in CI (forks get their own repository); local
-builds can override `DSH_LINUX_UPDATE_REPO`, `DSH_LINUX_UPDATE_FEED_TAG` or
-`DSH_LINUX_UPDATE_FEED_URL`.
+derived from `GITHUB_REPOSITORY` in CI (builds in a fork point at that fork;
+pull-request builds point at the base repository). Local builds default to this
+repository and can override `DSH_LINUX_UPDATE_REPO`,
+`DSH_LINUX_UPDATE_FEED_TAG`, `DSH_LINUX_UPDATE_CHANNEL` or
+`DSH_LINUX_UPDATE_FEED_URL`. All three channels receive the same feed content;
+because the updater enables prerelease comparison, the stable feed may offer
+`-rc`/`-alpha` versions too.
 
 Each published release attaches standalone desktop and light `.deb` assets.
 When the feed advertises a newer version, the desktop client downloads the
 desktop `.deb`, verifies the SHA-512 from the feed, asks for confirmation and
-installs it with `dpkg -i` through `pkexec` (a polkit password prompt may
-appear), then restarts. Automatic checks never prompt or download; use
+installs it with `dpkg -i` through `pkexec` or another available sudo helper (a
+polkit password prompt may appear), then restarts. If `dpkg` reports missing
+dependencies, electron-updater's fallback runs `apt-get install -f -y` through
+the same helper, which needs apt network access. Automatic checks never prompt
+or download; use
 **Check for Updates** in the application menu or the sidebar update control.
-In-app updates require network access to GitHub and a working `pkexec`/polkit
-agent. The first install must come from a build that already contains the
-updater configuration; the light CLI package is still upgraded by installing a
-newer `.deb`.
+In-app updates require network access to GitHub and a working polkit/sudo
+helper. The light CLI package is still upgraded by installing a newer `.deb`.
+
+Updater support was added after the original `0.4.0-rc.1` assets. Packages built
+before this change (including a previously installed `0.4.0-rc.1` desktop
+package) have no `app-update.yml`, so install a refreshed or newer desktop
+`.deb` once before in-app updates become available. A push to `main` whose
+release already exists only refreshes assets, notes and the feed when the
+release tag already points at that same build commit; to bootstrap or repair an
+older release, force-move its tag to a commit containing updater support (or
+dispatch on a tag that contains it), which rebuilds that commit and refreshes
+the release assets, notes and feed.
+
+In-app updates install an unsigned desktop `.deb` as root from the feed; write
+access to releases (especially `update-feed`) is therefore root-equivalent for
+users. Protect the repository and CI credentials accordingly (for example with
+rulesets or a protected release environment). The feed update is monotonic, and
+same-version refreshes re-upload every channel alias so a partial upload is
+repaired on the next run.
 
 ## Dependency closure
 
@@ -174,7 +196,9 @@ Ubuntu apt sources and NodeSource.
   and release tag from the synced `package.json`. Because the default branch is
   followed, fixes merged upstream after a tag are built too; if `package.json`
   still names an already released version, the existing release is left
-  unchanged. If `package.json` names a new version before upstream tags it, the
+  unchanged unless its tag already points at this exact build commit (which
+  allows a retry to refresh assets, notes and feed). If `package.json` names a
+  new version before upstream tags it, the
   release is created from that commit and its notes link the commit rather than
   an upstream release.
 - On pushes to `main` (and manual runs on `main` with the default
@@ -193,8 +217,9 @@ Ubuntu apt sources and NodeSource.
   publishes a GitHub Release with
   `deepseek-harness-linux-<version>.zip` when that version has no Linux release
   yet (the release is marked pre-release for `-rc`/`-alpha` versions). If the
-  release already exists, the run still builds and tests the latest version but
-  does not republish it.
+  release already exists at the same build commit, the run refreshes its assets,
+  notes and update feed; if the release belongs to another commit, the run still
+  builds and tests the latest version but does not republish it.
 - Each published release attaches the offline zip plus standalone desktop and
   light `.deb` assets, and updates the monotonic desktop update feed
   (`stable-linux.yml`, with `develop-linux.yml` / `nightly-linux.yml` aliases)
@@ -202,9 +227,10 @@ Ubuntu apt sources and NodeSource.
   feed version; `update-feed` is machine-readable metadata, not an installer.
 - Pushing a new `deepseek-harness-linux-<version>` tag builds the commit the tag
   points to, validates that the tag matches the submodule's
-  `package.json` version, and refreshes that release's archive asset. A release
-  asset is only ever published for its own tag commit; re-pushing an unchanged
-  tag does nothing, so use `workflow_dispatch` on the tag to refresh it.
+  `package.json` version, and refreshes that release's archive, standalone
+  `.deb` assets and update feed. A release asset is only ever published for its
+  own tag commit; re-pushing an unchanged tag does nothing, so use
+  `workflow_dispatch` on the tag to refresh it.
 - `workflow_dispatch` accepts `upstream_ref` (`latest` for the default branch,
   `latest-tag` for the newest `dsh-v*` release tag, `pinned` for the submodule
   commit, or an explicit tag/branch/commit) and `create_release`. Manual runs

@@ -163,6 +163,21 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Validate update feed generation
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
+          RELEASE_TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 configs/scripts/publish-update-feed.py \
+            --deb "dist/deepseek-harness-desktop_${VERSION}_amd64.deb" \
+            --version "$VERSION" \
+            --release-tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --feed-tag "${DSH_LINUX_UPDATE_FEED_TAG:-update-feed}" \
+            --output dist/stable-linux.yml \
+            --dry-run > /dev/null
+
       - name: Upload installers and release archive
         uses: actions/upload-artifact@v4
         with:
@@ -170,6 +185,7 @@ jobs:
           path: |
             dist/deepseek-harness-*.deb
             dist/deepseek-harness-linux-*.zip
+            dist/*-linux.yml
             light-build.log
             desktop-build.log
           if-no-files-found: error
@@ -265,6 +281,18 @@ jobs:
               --output "dist/stable-linux.yml"
           }
 
+          update_release_notes() {
+            local attempt
+            for attempt in 1 2; do
+              if gh release edit "$tag" --title "DeepSeek Harness Linux ${version}" --notes "$notes"; then
+                return 0
+              fi
+              echo "gh release edit attempt ${attempt} failed" >&2
+              [ "$attempt" -eq 1 ] && sleep 5
+            done
+            return 1
+          }
+
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             [ "$INPUT_CREATE_RELEASE" = "true" ] || { echo "workflow_dispatch create_release=false; skipping release publication"; exit 0; }
             if [ "$GITHUB_REF_TYPE" != "tag" ]; then
@@ -290,17 +318,22 @@ jobs:
             fi
           fi
 
-          # A main push publishes a version only when it has no release yet.
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$release_state" -eq 1 ]; then
-            echo "Release ${tag} already exists; skipping publication for main push."
-            exit 0
-          fi
-
-          # A release asset must belong to its tag commit, never to a newer build.
           if ! tag_commit="$(remote_tag_commit "$tag")"; then
             echo "could not query remote tag ${tag}" >&2
             exit 1
           fi
+
+          # A main push publishes a version when it has no release yet, or repairs
+          # an existing release whose tag already points at this exact commit.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$release_state" -eq 1 ]; then
+            if [ "$tag_commit" != "$target_sha" ]; then
+              echo "Release ${tag} already exists at ${tag_commit:-<missing tag>}; skipping publication for main push."
+              exit 0
+            fi
+            echo "Release ${tag} already exists at this build commit; refreshing assets and update feed."
+          fi
+
+          # A release asset must belong to its tag commit, never to a newer build.
           if [ -n "$tag_commit" ] && [ "$tag_commit" != "$target_sha" ]; then
             echo "Tag ${tag} already exists at ${tag_commit}, but this build is from ${target_sha}." >&2
             echo "Refusing to publish a mismatched archive; rebuild the tag commit by pushing or dispatching on tag ${tag}." >&2
@@ -344,6 +377,7 @@ jobs:
           if [ "$release_state" -eq 1 ]; then
             echo "Refreshing existing release ${tag} with archive and standalone .deb assets ..."
             upload_assets || exit 1
+            update_release_notes || echo "warning: could not refresh release notes for ${tag}" >&2
             publish_update_feed
             exit 0
           fi

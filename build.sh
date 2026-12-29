@@ -455,8 +455,11 @@ test_desktop() {
   grep -q '^Exec=/opt/deepseek-harness-desktop/deepseek-harness' /usr/share/applications/deepseek-harness.desktop || die "desktop Exec entry mismatch"
   [ -f /opt/deepseek-harness-desktop/resources/app-update.yml ] || die "desktop update configuration missing"
   [ "$(cat /opt/deepseek-harness-desktop/resources/package-type 2>/dev/null)" = "deb" ] || die "desktop updater package-type is not deb"
-  grep -q '^provider: generic$' /opt/deepseek-harness-desktop/resources/app-update.yml || die "desktop update provider is not generic"
-  grep -q '^url: https://' /opt/deepseek-harness-desktop/resources/app-update.yml || die "desktop update feed URL missing"
+  local update_yml=/opt/deepseek-harness-desktop/resources/app-update.yml
+  grep -q '^provider: generic$' "$update_yml" || die "desktop update provider is not generic"
+  grep -qF "url: ${UPDATE_FEED_URL}" "$update_yml" || die "desktop update feed URL mismatch (expected ${UPDATE_FEED_URL})"
+  grep -q "^channel: ${UPDATE_CHANNEL}$" "$update_yml" || die "desktop update channel mismatch"
+  grep -q '^updaterCacheDirName: deepseek-harness-desktop-updater$' "$update_yml" || die "desktop updater cache directory missing"
   command -v xvfb-run >/dev/null 2>&1 || { warn "xvfb-run not available; skipping live Electron smoke"; return 0; }
   local tmp logfile
   tmp="$(mktemp -d)"

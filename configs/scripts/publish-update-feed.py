@@ -9,7 +9,8 @@ release so installed desktop packages can update themselves.
 
 The feed is monotonic: an older version never replaces a newer feed version.
 All supported channels (stable, develop, nightly) receive the same feed content
-because this repository publishes one desktop artifact stream.
+because this repository publishes one desktop artifact stream. Same-version
+refreshes re-upload every channel file so a partial upload is repaired.
 """
 
 from __future__ import annotations
@@ -23,10 +24,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 CHANNELS = ("stable", "develop", "nightly")
+FEED_FILENAMES = tuple(f"{channel}-linux.yml" for channel in CHANNELS)
 FEED_RELEASE_TITLE = "Linux desktop update feed"
 FEED_RELEASE_NOTES = (
     "Machine-readable update feed for DeepSeek Harness desktop packages on Ubuntu. "
@@ -41,7 +44,7 @@ class FeedError(RuntimeError):
 
 
 def log(message: str) -> None:
-    print(f"[update-feed] {message}", flush=True)
+    print(f"[update-feed] {message}", file=sys.stderr, flush=True)
 
 
 def semver_key(version: str):
@@ -69,6 +72,30 @@ def sha512_base64(path: Path) -> str:
     return base64.b64encode(digest.digest()).decode("ascii")
 
 
+def validate_desktop_deb(deb: Path, version: str) -> None:
+    expected = f"deepseek-harness-desktop_{version}_amd64.deb"
+    if deb.name != expected:
+        raise FeedError(f"expected desktop package filename {expected}, got {deb.name}")
+    try:
+        result = subprocess.run(["dpkg-deb", "-f", str(deb), "Package", "Version"], text=True, capture_output=True)
+    except FileNotFoundError as error:
+        raise FeedError("dpkg-deb is required to validate the desktop package") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise FeedError(f"cannot read dpkg metadata from {deb}: {detail}")
+    fields = {}
+    for line in result.stdout.splitlines():
+        key, separator, value = line.partition(":")
+        if separator:
+            fields[key.strip()] = value.strip()
+    package = fields.get("Package")
+    if package != "deepseek-harness-desktop":
+        raise FeedError(f"expected package deepseek-harness-desktop, got {package!r}")
+    package_version = fields.get("Version")
+    if package_version != version:
+        raise FeedError(f"package version {package_version!r} does not match --version {version!r}")
+
+
 def render_feed(version: str, deb: Path, release_tag: str, repo: str) -> str:
     asset_url = f"https://github.com/{repo}/releases/download/{release_tag}/{deb.name}"
     sha512 = sha512_base64(deb)
@@ -85,21 +112,47 @@ def render_feed(version: str, deb: Path, release_tag: str, repo: str) -> str:
     )
 
 
-def run_gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(["gh", *args], text=True, capture_output=True)
-    if check and result.returncode != 0:
-        raise FeedError(f"gh {' '.join(args)} failed: {result.stderr.strip() or result.stdout.strip()}")
-    return result
+def run_gh(*args: str, check: bool = True, attempts: int = 1) -> subprocess.CompletedProcess[str]:
+    last: subprocess.CompletedProcess[str] | None = None
+    for attempt in range(1, attempts + 1):
+        last = subprocess.run(["gh", *args], text=True, capture_output=True)
+        if last.returncode == 0:
+            return last
+        if attempt < attempts:
+            log(f"gh {' '.join(args[:2])} attempt {attempt} failed; retrying ...")
+            time.sleep(attempt * 2)
+    assert last is not None
+    if check:
+        detail = (last.stderr or last.stdout or "").strip()
+        raise FeedError(f"gh {' '.join(args[:2])} failed: {detail}")
+    return last
 
 
-def feed_release_exists(repo: str, feed_tag: str) -> bool:
-    result = run_gh("release", "view", feed_tag, "--repo", repo, "--json", "id", check=False)
-    if result.returncode == 0:
-        return True
+def is_not_found(result: subprocess.CompletedProcess[str]) -> bool:
     detail = f"{result.stderr} {result.stdout}"
-    if re.search(r"release not found|HTTP 404|404 Not Found", detail, re.IGNORECASE):
-        return False
-    raise FeedError(f"cannot inspect update feed release {feed_tag}: {detail.strip()}")
+    return re.search(r"release not found|HTTP 404|404 Not Found", detail, re.IGNORECASE) is not None
+
+
+def get_feed_release(repo: str, feed_tag: str) -> list[str] | None:
+    result: subprocess.CompletedProcess[str] | None = None
+    for attempt in (1, 2, 3):
+        result = run_gh("release", "view", feed_tag, "--repo", repo, "--json", "assets", check=False)
+        if result.returncode == 0:
+            break
+        if is_not_found(result):
+            return None
+        if attempt < 3:
+            log(f"gh release view attempt {attempt} failed; retrying ...")
+            time.sleep(attempt * 2)
+    assert result is not None
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise FeedError(f"cannot inspect update feed release {feed_tag}: {detail}")
+    try:
+        assets = json.loads(result.stdout).get("assets", [])
+    except json.JSONDecodeError as error:
+        raise FeedError(f"could not parse assets of update feed release {feed_tag}: {error}") from error
+    return [str(asset.get("name", "")) for asset in assets]
 
 
 def extract_sha512(content: str) -> str:
@@ -110,12 +163,14 @@ def extract_sha512(content: str) -> str:
     return ""
 
 
-def download_current_feed(repo: str, feed_tag: str, directory: Path) -> tuple[str, str] | None:
+def download_current_feed(repo: str, feed_tag: str, directory: Path) -> tuple[str, str]:
     result = run_gh("release", "download", feed_tag, "--repo", repo,
-                    "--pattern", "stable-linux.yml", "--dir", str(directory), "--clobber", check=False)
+                    "--pattern", "stable-linux.yml", "--dir", str(directory), "--clobber",
+                    attempts=3, check=False)
     current = directory / "stable-linux.yml"
     if result.returncode != 0 or not current.exists():
-        return None
+        detail = (result.stderr or result.stdout or "").strip()
+        raise FeedError(f"cannot download stable-linux.yml from {feed_tag}: {detail}")
     content = current.read_text(encoding="utf-8")
     version_match = re.search(r"^version:\s*(\S+)", content, re.MULTILINE)
     if version_match is None:
@@ -123,57 +178,42 @@ def download_current_feed(repo: str, feed_tag: str, directory: Path) -> tuple[st
     return version_match.group(1).strip(), extract_sha512(content)
 
 
-def release_asset_names(repo: str, feed_tag: str) -> list[str]:
-    result = run_gh("release", "view", feed_tag, "--repo", repo, "--json", "assets")
-    try:
-        assets = json.loads(result.stdout).get("assets", [])
-    except json.JSONDecodeError as error:
-        raise FeedError(f"could not parse assets of update feed release {feed_tag}: {error}") from error
-    return [str(asset.get("name", "")) for asset in assets]
+def upload_feed_files(feed_files: list[Path], repo: str, feed_tag: str) -> None:
+    names = ", ".join(path.name for path in feed_files)
+    log(f"uploading {names} to {feed_tag} release ...")
+    run_gh("release", "upload", feed_tag, *[str(path) for path in feed_files],
+           "--repo", repo, "--clobber", attempts=3)
 
 
 def publish_feed(feed_files: list[Path], repo: str, feed_tag: str, version: str, sha512: str) -> None:
-    exists = feed_release_exists(repo, feed_tag)
-    if exists:
-        assets = release_asset_names(repo, feed_tag)
-        if "stable-linux.yml" in assets:
-            current = None
-            for attempt in (1, 2):
-                with tempfile.TemporaryDirectory(prefix="dsh-feed-current-") as tmp:
-                    current = download_current_feed(repo, feed_tag, Path(tmp))
-                if current is not None:
-                    break
-                log(f"could not download current feed (attempt {attempt}); retrying ...")
-            if current is None:
-                raise FeedError("update feed release has stable-linux.yml but it could not be downloaded; refusing to risk a downgrade")
-            current_version, current_sha512 = current
-            current_key = semver_key(current_version)
-            new_key = semver_key(version)
-            if current_key is not None and new_key is not None and current_key > new_key:
-                log(f"feed already points at newer version {current_version}; keeping it (not downgrading to {version})")
-                return
-            if current_key == new_key and current_sha512 == sha512:
-                log(f"feed already points at {version} with the same checksum; nothing to upload")
-                return
-        names = ", ".join(path.name for path in feed_files)
-        log(f"uploading {names} to existing {feed_tag} release ...")
-        result = run_gh("release", "upload", feed_tag, *[str(path) for path in feed_files], "--repo", repo, "--clobber", check=False)
-        if result.returncode != 0:
-            log("feed upload failed; retrying once ...")
-            run_gh("release", "upload", feed_tag, *[str(path) for path in feed_files], "--repo", repo, "--clobber")
-    else:
+    assets = get_feed_release(repo, feed_tag)
+    if assets is None:
         names = ", ".join(path.name for path in feed_files)
         log(f"creating {feed_tag} release with {names} ...")
         result = run_gh("release", "create", feed_tag, *[str(path) for path in feed_files],
                         "--repo", repo, "--prerelease", "--title", FEED_RELEASE_TITLE,
-                        "--notes", FEED_RELEASE_NOTES, check=False)
-        if result.returncode != 0:
-            if feed_release_exists(repo, feed_tag):
-                log("feed release appeared concurrently; uploading assets instead ...")
-                run_gh("release", "upload", feed_tag, *[str(path) for path in feed_files], "--repo", repo, "--clobber")
-            else:
-                detail = result.stderr.strip() or result.stdout.strip()
-                raise FeedError(f"gh release create {feed_tag} failed: {detail}")
+                        "--notes", FEED_RELEASE_NOTES, attempts=3, check=False)
+        if result.returncode == 0:
+            log(f"published {version} update feed to {feed_tag} release")
+            return
+        assets = get_feed_release(repo, feed_tag)
+        if assets is None:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise FeedError(f"gh release create {feed_tag} failed: {detail}")
+        log("feed release appeared concurrently; checking monotonicity before uploading ...")
+
+    if "stable-linux.yml" in assets:
+        with tempfile.TemporaryDirectory(prefix="dsh-feed-current-") as tmp:
+            current_version, current_sha512 = download_current_feed(repo, feed_tag, Path(tmp))
+        current_key = semver_key(current_version)
+        new_key = semver_key(version)
+        if current_key is not None and new_key is not None and current_key > new_key:
+            log(f"feed already points at newer version {current_version}; keeping it (not downgrading to {version})")
+            return
+        if current_key == new_key and current_sha512 == sha512:
+            log(f"feed already points at {version} with the same checksum; refreshing channel aliases ...")
+
+    upload_feed_files(feed_files, repo, feed_tag)
     log(f"published {version} update feed to {feed_tag} release")
 
 
@@ -184,15 +224,19 @@ def main() -> int:
     parser.add_argument("--release-tag", required=True, help="GitHub Release tag containing the desktop .deb asset")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "Zmang-Tech/deepseek-harness-linux-desktop"))
     parser.add_argument("--feed-tag", default=os.environ.get("DSH_LINUX_UPDATE_FEED_TAG", "update-feed"))
-    parser.add_argument("--output", type=Path, default=Path("dist/stable-linux.yml"), help="primary generated feed file")
-    parser.add_argument("--dry-run", action="store_true", help="write feed files only; do not call GitHub")
+    parser.add_argument("--output", type=Path, default=Path("dist/stable-linux.yml"), help="primary generated channel feed file")
+    parser.add_argument("--dry-run", action="store_true", help="validate and write feed files only; do not call GitHub")
     args = parser.parse_args()
 
     if semver_key(args.version) is None:
         raise FeedError(f"invalid semver version: {args.version!r}")
+    if args.output.name not in FEED_FILENAMES:
+        allowed_outputs = ", ".join(FEED_FILENAMES)
+        raise FeedError(f"--output must be one of {allowed_outputs}, got {args.output.name}")
     deb = args.deb.resolve()
     if not deb.is_file():
         raise FeedError(f"missing desktop package: {deb}")
+    validate_desktop_deb(deb, args.version)
     release_tag = args.release_tag
     if release_tag != f"deepseek-harness-linux-{args.version}":
         raise FeedError(f"release tag {release_tag!r} does not match version {args.version!r}")

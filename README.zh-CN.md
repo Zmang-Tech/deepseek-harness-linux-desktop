@@ -122,14 +122,27 @@ DeepSeek Harness 会使用 electron-updater 的 Linux `DebUpdater`。更新源�
 （以及 `develop-linux.yml` / `nightly-linux.yml` 别名）发布在专用的
 [`update-feed`](https://github.com/Zmang-Tech/deepseek-harness-linux-desktop/releases/tag/update-feed)
 Release 中，应用通过 `generic` provider 读取。CI 中嵌入的地址由 `GITHUB_REPOSITORY` 推导（fork 会指向
-自己的仓库）；本地构建可用 `DSH_LINUX_UPDATE_REPO`、`DSH_LINUX_UPDATE_FEED_TAG` 或
-`DSH_LINUX_UPDATE_FEED_URL` 覆盖。
+自己的仓库；PR 构建仍指向基础仓库）。本地构建默认指向本仓库，可用 `DSH_LINUX_UPDATE_REPO`、
+`DSH_LINUX_UPDATE_FEED_TAG`、`DSH_LINUX_UPDATE_CHANNEL` 或 `DSH_LINUX_UPDATE_FEED_URL` 覆盖。
+三个渠道接收相同的更新源内容；由于更新器开启了预发布版本比较，`stable` 更新源也可能提供 `-rc`/`-alpha`
+版本。
 
 每个发布版本都会附带独立的桌面端/轻量端 `.deb` 资产。当更新源提供更高版本时，桌面端会下载桌面端
-`.deb`、按更新源中的 SHA-512 校验、请求确认后通过 `pkexec` 调用 `dpkg -i` 安装（可能弹出 polkit 密码
-框），随后重启。自动检查不会弹窗或下载；可通过应用菜单的“检查更新”或侧栏更新入口手动触发。应用内更新
-需要能访问 GitHub 以及可用的 `pkexec`/polkit 代理。首次安装必须使用已包含更新配置的构建包；轻量 CLI
+`.deb`、按更新源中的 SHA-512 校验、请求确认后通过 `pkexec` 或其他可用的 sudo 辅助程序调用 `dpkg -i`
+安装（可能弹出 polkit 密码框），随后重启。若 `dpkg` 报告缺少依赖，electron-updater 会通过同一辅助程序
+回退执行 `apt-get install -f -y`，此时需要 apt 网络访问。自动检查不会弹窗或下载；可通过应用菜单的“检查
+更新”或侧栏更新入口手动触发。应用内更新需要能访问 GitHub 以及可用的 polkit/sudo 辅助程序。轻量 CLI
 包仍需通过安装新版 `.deb` 升级。
+
+更新支持是在最初的 `0.4.0-rc.1` 资产之后加入的。此前的构建（包括之前安装的 `0.4.0-rc.1` 桌面端包）没有
+`app-update.yml`，因此需要先安装一次刷新后的或更新的桌面端 `.deb`，之后才能使用应用内更新。向 `main` 推送
+时，若 Release 已存在，只有在该 Release 的 tag 已指向同一构建 commit 时才会刷新资产、说明和更新源；若要为旧
+Release 首次启用更新或修复刷新，请把该 tag 强制移动到包含更新支持的 commit（或在该 tag 上手动运行），由 tag
+工作流重新构建并刷新 Release 资产、说明和更新源。
+
+应用内更新会从更新源下载未签名的桌面端 `.deb` 并以 root 权限安装；因此对 Release（尤其是 `update-feed`）的
+写权限对用户而言等价于 root 权限。请通过 ruleset 或受保护的发布环境等方式保护仓库和 CI 凭据。更新源只向前
+更新；同版本刷新会重新上传全部渠道别名，因此一次不完整的上传会在下一次运行时得到修复。
 
 ## 依赖闭包
 
@@ -149,7 +162,8 @@ tag 以及 `workflow_dispatch` 时运行。
 - 每次非 tag 构建都会把 `origin/deepseek-harness` 同步到上游最新源码（默认分支 `master`；`latest-tag`
   则按语义版本取最高的 `dsh-v*` tag，包含 `-rc`/`-alpha` 预发布版本），并从同步后的 `package.json`
   读取版本号与发布 tag。由于默认跟随默认分支，tag 之后合入上游的修复也会被构建；若 `package.json`
-  版本仍与已发布版本相同，则不会改动现有 Release。若 `package.json` 在上下游打 tag 前已更新为新版本，
+  版本仍与已发布版本相同，则不会改动现有 Release（除非其 tag 已指向同一构建 commit，此时重试会刷新
+  资产、说明和更新源）。若 `package.json` 在上下游打 tag 前已更新为新版本，
   发布说明会链接到具体 commit 而不是上游 Release。
 - 向 `main` 推送（以及在 `main` 上以默认 `upstream_ref: latest` 或 `latest-tag` 手动运行）时，CI 会先
   快进到 `origin/main`，再以 `github-actions[bot]` 身份把子模块指针更新提交并推回 `main`。使用
@@ -159,15 +173,16 @@ tag 以及 `workflow_dispatch` 时运行。
   最后上传工作流产物。
 - 冒烟测试通过后，向 `main` 的推送会在新版本尚无 Linux Release 时自动在构建 commit 上创建轻量 tag
   `deepseek-harness-linux-<version>`，并发布包含 `deepseek-harness-linux-<version>.zip` 的
-  GitHub Release（对 `-rc`/`-alpha` 版本标记为预发布）。若该版本的 Release 已存在，则仍会构建和测试
-  最新版本，但不会重复发布。
+  GitHub Release（对 `-rc`/`-alpha` 版本标记为预发布）。若该版本的 Release 已存在且其 tag 指向同一构建
+  commit，则会刷新其资产、说明和更新源；若 Release 属于其他 commit，则仍会构建和测试最新版本，但不会重复
+  发布。
 - 每个发布版本都会附带离线 zip 以及独立的桌面端/轻量端 `.deb` 资产，并更新专用的 `update-feed`
   Release 中的单调递增桌面端更新源（`stable-linux.yml`，以及 `develop-linux.yml` /
   `nightly-linux.yml` 别名）。旧版本不会覆盖更新源中的新版本；`update-feed` 只是机器可读的更新元数据，
   不是安装包。
 - 推送新的 `deepseek-harness-linux-<version>` tag 时，会构建该 tag 指向的 commit，校验 tag 与子模块
-  `package.json` 版本一致，并发布/刷新该 Release 的归档资产；Release 资产只会对应其 tag 指向的 commit。
-  重复推送未变化的 tag 不会触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
+  `package.json` 版本一致，并发布/刷新该 Release 的归档、独立 `.deb` 资产与更新源；Release 资产只会对应其
+  tag 指向的 commit。重复推送未变化的 tag 不会触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
 - `workflow_dispatch` 支持 `upstream_ref`（`latest` 表示默认分支，`latest-tag` 表示最新 `dsh-v*`
   发布 tag，`pinned` 表示当前子模块 commit，也可指定具体 tag/分支/commit）与 `create_release`。
   指定具体上游 ref 的手动运行只会构建该 ref，不会更新 `main`；`create_release` 仅支持在 `main` 上配合
