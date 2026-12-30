@@ -228,8 +228,11 @@ Ubuntu apt sources and NodeSource.
 - Pushing a new `deepseek-harness-linux-<version>` tag builds the commit the tag
   points to, validates that the tag matches the submodule's
   `package.json` version, and refreshes that release's archive, standalone
-  `.deb` assets and update feed. A release asset is only ever published for its
-  own tag commit; re-pushing an unchanged tag does nothing, so use
+  `.deb` assets and update feed. If the tag commit is a fast-forward descendant
+  of `main`, the tag run also fast-forwards `main` to that commit after
+  publication (with `GITHUB_TOKEN`, so no second workflow run starts); otherwise
+  `main` is left unchanged. A release asset is only ever published for its own
+  tag commit; re-pushing an unchanged tag does nothing, so use
   `workflow_dispatch` on the tag to refresh it.
 - `workflow_dispatch` accepts `upstream_ref` (`latest` for the default branch,
   `latest-tag` for the newest `dsh-v*` release tag, `pinned` for the submodule
@@ -252,3 +255,21 @@ that has no tag yet:
 git tag deepseek-harness-linux-<version> <commit>
 git push origin deepseek-harness-linux-<version>
 ```
+
+To release a specific upstream release instead of the current default branch
+(for example when `master` already carries a newer alpha than the rc you want),
+pin the submodule to that upstream tag in a commit and push only its Linux tag;
+the tag run publishes that commit and fast-forwards `main` to it:
+
+```bash
+git -C origin/deepseek-harness checkout --detach dsh-v<upstream-version>
+git add origin/deepseek-harness
+git commit -m "chore: sync upstream to dsh-v<upstream-version>"
+git tag deepseek-harness-linux-<version>
+git push origin deepseek-harness-linux-<version>
+```
+
+Do not push `main` for this case: a `main` push follows the default branch
+again, which would select the newer upstream alpha. Later pushes to `main`
+continue to follow the default `latest` behaviour unless another tag or ref is
+chosen.

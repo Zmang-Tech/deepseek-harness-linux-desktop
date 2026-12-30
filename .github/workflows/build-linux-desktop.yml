@@ -399,3 +399,47 @@ jobs:
             fi
           fi
           publish_update_feed
+
+      - name: Fast-forward main to release tag commit
+        if: >-
+          github.ref_type == 'tag' &&
+          (github.event_name == 'push' ||
+           (github.event_name == 'workflow_dispatch' && inputs.create_release))
+        env:
+          TARGET_SHA: ${{ steps.upstream.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          target="$TARGET_SHA"
+          [ -n "$target" ] || { echo "missing target commit from upstream sync" >&2; exit 1; }
+          git fetch origin main
+          current="$(git rev-parse origin/main)"
+          if [ "$current" = "$target" ]; then
+            echo "main already points at ${target}."
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor "$current" "$target"; then
+            echo "main (${current}) is not an ancestor of tag commit ${target}; leaving main unchanged."
+            exit 0
+          fi
+          attempt=1
+          while [ "$attempt" -le 3 ]; do
+            echo "Fast-forwarding main from ${current} to ${target} (attempt ${attempt}) ..."
+            if git push origin "${target}:refs/heads/main"; then
+              echo "Fast-forwarded main to ${target}."
+              exit 0
+            fi
+            attempt=$((attempt + 1))
+            sleep $((attempt * 2))
+            git fetch origin main
+            current="$(git rev-parse origin/main)"
+            if [ "$current" = "$target" ]; then
+              echo "main already points at ${target}."
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$current" "$target"; then
+              echo "main advanced to ${current}, which is not an ancestor of ${target}; leaving main unchanged."
+              exit 0
+            fi
+          done
+          echo "could not fast-forward main to ${target}" >&2
+          exit 1

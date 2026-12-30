@@ -182,7 +182,9 @@ tag 以及 `workflow_dispatch` 时运行。
   不是安装包。
 - 推送新的 `deepseek-harness-linux-<version>` tag 时，会构建该 tag 指向的 commit，校验 tag 与子模块
   `package.json` 版本一致，并发布/刷新该 Release 的归档、独立 `.deb` 资产与更新源；Release 资产只会对应其
-  tag 指向的 commit。重复推送未变化的 tag 不会触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
+  tag 指向的 commit。若该 tag commit 是 `main` 的快进后继，tag 运行会在发布完成后把 `main` 快进到该
+  commit（使用 `GITHUB_TOKEN`，不会触发第二次工作流运行）；否则保持 `main` 不变。重复推送未变化的 tag 不会
+  触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
 - `workflow_dispatch` 支持 `upstream_ref`（`latest` 表示默认分支，`latest-tag` 表示最新 `dsh-v*`
   发布 tag，`pinned` 表示当前子模块 commit，也可指定具体 tag/分支/commit）与 `create_release`。
   指定具体上游 ref 的手动运行只会构建该 ref，不会更新 `main`；`create_release` 仅支持在 `main` 上配合
@@ -198,3 +200,18 @@ tag commit 构建。若需为尚无 tag 的特定 commit 发布版本：
 git tag deepseek-harness-linux-<version> <commit>
 git push origin deepseek-harness-linux-<version>
 ```
+
+如果要发布指定的上游 Release，而不是当前默认分支（例如 `master` 已经进入新的 alpha，而你希望发布 rc），
+可把子模块固定到该上游 tag 并在一个 commit 上只推送对应的 Linux tag；tag 工作流会发布该 commit，并在成功后
+把 `main` 快进到它：
+
+```bash
+git -C origin/deepseek-harness checkout --detach dsh-v<upstream-version>
+git add origin/deepseek-harness
+git commit -m "chore: sync upstream to dsh-v<upstream-version>"
+git tag deepseek-harness-linux-<version>
+git push origin deepseek-harness-linux-<version>
+```
+
+这种情况不要推送 `main`：`main` 推送会重新跟随默认分支，从而选中更新的上游 alpha。之后向 `main` 的推送
+仍按默认 `latest` 行为执行，除非再次显式指定 tag 或 ref。
