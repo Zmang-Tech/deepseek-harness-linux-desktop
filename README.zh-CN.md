@@ -182,12 +182,15 @@ tag 以及 `workflow_dispatch` 时运行。
   不是安装包。
 - 推送新的 `deepseek-harness-linux-<version>` tag 时，会构建该 tag 指向的 commit，校验 tag 与子模块
   `package.json` 版本一致，并发布/刷新该 Release 的归档、独立 `.deb` 资产与更新源；Release 资产只会对应其
-  tag 指向的 commit。若该 tag commit 是 `main` 的快进后继，tag 运行会在发布完成后把 `main` 快进到该
-  commit（使用 `GITHUB_TOKEN`，不会触发第二次工作流运行）；否则保持 `main` 不变。重复推送未变化的 tag 不会
-  触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
+  tag 指向的 commit。在 tag 推送（以及启用 `create_release` 的 tag 手动运行）时，若该 tag commit 是 `main`
+  的快进后继、未修改 `.github/workflows`，且执行该步骤时 `main` 仍是其后继，tag 运行会在发布完成后把 `main`
+  快进到该 commit（使用 `GITHUB_TOKEN`，不会触发第二次工作流运行）；否则保持 `main` 不变并输出警告。
+  该步骤加入之前创建的旧 tag 不会快进 `main`；若推送被拒绝，工作流会在 Release 与更新源已经发布之后失败。
+  重复推送未变化的 tag 不会触发运行，如需刷新请在该 tag 上运行 `workflow_dispatch`。
 - `workflow_dispatch` 支持 `upstream_ref`（`latest` 表示默认分支，`latest-tag` 表示最新 `dsh-v*`
   发布 tag，`pinned` 表示当前子模块 commit，也可指定具体 tag/分支/commit）与 `create_release`。
-  指定具体上游 ref 的手动运行只会构建该 ref，不会更新 `main`；`create_release` 仅支持在 `main` 上配合
+  在 `main` 上指定具体上游 ref 的手动运行只会构建该 ref，不会更新 `main`；在 Release tag 上以
+  `create_release` 手动运行则可能按上述规则快进 `main`；`create_release` 仅支持在 `main` 上配合
   `upstream_ref` 为 `latest`、`latest-tag` 或 `pinned` 使用，也支持在 `deepseek-harness-linux-*`
   tag 上运行（此时始终构建该 tag 锁定的 commit）。刷新已有 Release 只能从其 tag commit 构建，即推送该 tag
   对应的新 tag 或在 tag 上运行 `workflow_dispatch`。
@@ -203,7 +206,7 @@ git push origin deepseek-harness-linux-<version>
 
 如果要发布指定的上游 Release，而不是当前默认分支（例如 `master` 已经进入新的 alpha，而你希望发布 rc），
 可把子模块固定到该上游 tag 并在一个 commit 上只推送对应的 Linux tag；tag 工作流会发布该 commit，并在成功后
-把 `main` 快进到它：
+把 `main` 快进到它（前提是执行到该步骤时 `main` 仍是该 tag commit 的祖先）：
 
 ```bash
 git -C origin/deepseek-harness checkout --detach dsh-v<upstream-version>
@@ -214,4 +217,10 @@ git push origin deepseek-harness-linux-<version>
 ```
 
 这种情况不要推送 `main`：`main` 推送会重新跟随默认分支，从而选中更新的上游 alpha。之后向 `main` 的推送
-仍按默认 `latest` 行为执行，除非再次显式指定 tag 或 ref。
+仍按默认 `latest` 行为执行，除非再次显式指定 tag 或 ref。请从最新的 `origin/main` 开始，使新 commit 是
+`main` 的快进后继，并在 tag 运行结束前不要向 `main` 推送/合并；否则快进会被跳过并给出警告。如果 commit 修改了
+`.github/workflows` 下的文件，`GITHUB_TOKEN` 无权将其推送到 `main`：发布完成后会跳过快进，此时需用维护者凭据
+同步 `main`（例如带 `[skip ci]` 将 commit 推送到 `main`），并可用 `workflow_dispatch` 重跑 tag 工作流以获得
+绿色运行。快进本身不会触发新的工作流运行。Release tag 与 `main` 一样属于受信入口：能推送
+`deepseek-harness-linux-*` tag 的人可以触发发布（在 tag 运行中还会快进 `main`），建议在条件允许时用 ruleset 或
+受保护的发布环境保护 tag 创建。

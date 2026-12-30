@@ -228,16 +228,22 @@ Ubuntu apt sources and NodeSource.
 - Pushing a new `deepseek-harness-linux-<version>` tag builds the commit the tag
   points to, validates that the tag matches the submodule's
   `package.json` version, and refreshes that release's archive, standalone
-  `.deb` assets and update feed. If the tag commit is a fast-forward descendant
-  of `main`, the tag run also fast-forwards `main` to that commit after
-  publication (with `GITHUB_TOKEN`, so no second workflow run starts); otherwise
-  `main` is left unchanged. A release asset is only ever published for its own
-  tag commit; re-pushing an unchanged tag does nothing, so use
-  `workflow_dispatch` on the tag to refresh it.
+  `.deb` assets and update feed. On tag pushes (and tag dispatches with
+  `create_release: true`), if the tag commit is a fast-forward descendant of
+  `main`, contains no `.github/workflows` changes, and `main` is still an
+  ancestor when the step runs, the tag run also fast-forwards `main` to that
+  commit after publication (with `GITHUB_TOKEN`, so no second workflow run
+  starts); otherwise `main` is left unchanged and a warning is emitted. Tags
+  created before this step existed do not fast-forward `main`; a rejected push
+  fails the run after the release and feed were already published. A release
+  asset is only ever published for its own tag commit; re-pushing an unchanged
+  tag does nothing, so use `workflow_dispatch` on the tag to refresh it.
 - `workflow_dispatch` accepts `upstream_ref` (`latest` for the default branch,
   `latest-tag` for the newest `dsh-v*` release tag, `pinned` for the submodule
   commit, or an explicit tag/branch/commit) and `create_release`. Manual runs
-  with a specific upstream ref build that ref without updating `main`;
+  on `main` with a specific upstream ref build that ref without updating
+  `main`; dispatching on a release tag with `create_release: true` may
+  fast-forward `main` as described above;
   `create_release` is supported on `main` with `upstream_ref` `latest`,
   `latest-tag` or `pinned`, and on a `deepseek-harness-linux-*` tag (which
   always builds the pinned tag commit). Refreshing an existing release is only
@@ -259,7 +265,8 @@ git push origin deepseek-harness-linux-<version>
 To release a specific upstream release instead of the current default branch
 (for example when `master` already carries a newer alpha than the rc you want),
 pin the submodule to that upstream tag in a commit and push only its Linux tag;
-the tag run publishes that commit and fast-forwards `main` to it:
+the tag run publishes that commit and fast-forwards `main` to it provided `main`
+is still an ancestor of the tag commit:
 
 ```bash
 git -C origin/deepseek-harness checkout --detach dsh-v<upstream-version>
@@ -272,4 +279,14 @@ git push origin deepseek-harness-linux-<version>
 Do not push `main` for this case: a `main` push follows the default branch
 again, which would select the newer upstream alpha. Later pushes to `main`
 continue to follow the default `latest` behaviour unless another tag or ref is
-chosen.
+chosen. Start from an up-to-date `origin/main` so the new commit is a
+fast-forward descendant, and avoid pushing/merging to `main` until the tag run
+finishes; otherwise the fast-forward is skipped with a warning. If the commit
+changes files under `.github/workflows`, `GITHUB_TOKEN` cannot push it to
+`main`: the fast-forward is skipped after publication, so sync `main` with a
+maintainer token (for example `git push` the commit to `main` with `[skip ci]`)
+and re-run the tag workflow with `workflow_dispatch` if a green run is needed.
+The fast-forward itself does not trigger another run. Release tags are trusted
+like `main`: anyone who can push `deepseek-harness-linux-*` tags can cause a
+publication (and, for tag runs, a fast-forward of `main`), so protect tag
+creation with rulesets or a protected release environment where possible.

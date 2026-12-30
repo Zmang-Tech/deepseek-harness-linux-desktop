@@ -418,7 +418,11 @@ jobs:
             exit 0
           fi
           if ! git merge-base --is-ancestor "$current" "$target"; then
-            echo "main (${current}) is not an ancestor of tag commit ${target}; leaving main unchanged."
+            echo "::warning::main (${current}) is not an ancestor of tag commit ${target}; leaving main unchanged."
+            exit 0
+          fi
+          if git diff --name-only "$current" "$target" -- .github/workflows | grep -q .; then
+            echo "::warning::tag commit ${target} changes workflow files, which GITHUB_TOKEN cannot push to main; leaving main unchanged. Sync main with a maintainer token (for example push the commit to main with [skip ci]) or merge separately, then re-run this tag workflow."
             exit 0
           fi
           attempt=1
@@ -427,6 +431,9 @@ jobs:
             if git push origin "${target}:refs/heads/main"; then
               echo "Fast-forwarded main to ${target}."
               exit 0
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              break
             fi
             attempt=$((attempt + 1))
             sleep $((attempt * 2))
@@ -437,7 +444,11 @@ jobs:
               exit 0
             fi
             if ! git merge-base --is-ancestor "$current" "$target"; then
-              echo "main advanced to ${current}, which is not an ancestor of ${target}; leaving main unchanged."
+              echo "::warning::main advanced to ${current}, which is not an ancestor of ${target}; leaving main unchanged."
+              exit 0
+            fi
+            if git diff --name-only "$current" "$target" -- .github/workflows | grep -q .; then
+              echo "::warning::tag commit ${target} changes workflow files, which GITHUB_TOKEN cannot push to main; leaving main unchanged."
               exit 0
             fi
           done
